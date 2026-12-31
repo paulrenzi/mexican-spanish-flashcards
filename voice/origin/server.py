@@ -9,16 +9,18 @@ Speech-to-text is NVIDIA Parakeet TDT 0.6B v3 (CC-BY-4.0, int8 ONNX via onnx-asr
 free, no quota, ~0.08 s per second of audio. It beat Google and Whisper turbo on the 60-clip Mexican
 Spanish set (content WER 8.2% vs 8.8%, tools/voice-eval). It detects the language itself; `lang` is logged only.
 
-Every translation is one `claude -p --model opus --effort low` call on the Max plan login,
-with every ANTHROPIC_* variable stripped from the child env so the paid API can never be used.
+Every translation is one `claude -p` answer from Sonnet 5.6 at effort low on the Max plan login (claude_line.py),
+never the paid API.
 The en->es prompt is the one measured in tools/voice-eval/mt_workers_llm_v2.py (step0, §3b).
 """
 import hmac, json, os, pathlib, subprocess, tempfile, threading, time
 
 import numpy as np
 import onnx_asr
+import onnxruntime as ort
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from claude_line import Spares
 from prompt import SYS, build, fix_places
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -26,12 +28,13 @@ SECRET = os.environ.get("ORIGIN_SECRET", "")
 PORT = int(os.environ.get("PORT", "8791"))
 MAX_CHARS = 400
 SLOTS = threading.BoundedSemaphore(int(os.environ.get("SLOTS", "2")))
-ENV = {k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC_")}
-ENV.pop("ORIGIN_SECRET", None)
+SPARES = Spares()
 MAX_AUDIO = 1_000_000  # ~30 s of 16 kHz mono 16-bit WAV; a phone's AAC is far smaller
 EMPTY_DIR = pathlib.Path("/tmp/mx-voice-empty")  # clips that came back blank, kept for diagnosis (last 20)
-ASR = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", quantization="int8")
-ASR_LOCK = threading.Lock()  # one transcription at a time keeps all 4 cores on it
+ASR_OPTS = ort.SessionOptions()
+ASR_OPTS.intra_op_num_threads = 2  # a 2.5 s clip: 334 ms on 2 threads, 330 on 3, 446 on 4 (the box is shared, and 4 wait on the slowest)
+ASR = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", quantization="int8", sess_options=ASR_OPTS)
+ASR_LOCK = threading.Lock()  # one transcription at a time
 
 def decode(data):
     """Any browser recording -> 16 kHz mono float32. Decoding here, not in the page, because Safari's
@@ -59,14 +62,8 @@ def keep_empty(data, ctype):
 
 
 def translate(text, src, me="", ctx=()):
-    system, ask = build(text, src, me, ctx)
-    cmd = ["claude", "-p", "--model", "opus", "--effort", "low", "--system-prompt", system, "--tools", "",
-           "--output-format", "json", "--setting-sources", "", ask]
-    p = subprocess.run(cmd, capture_output=True, text=True, env=ENV, timeout=60, cwd="/tmp")
-    d = json.loads(p.stdout)
-    if d.get("is_error"):
-        raise RuntimeError(str(d.get("result"))[:200])
-    return d["result"].strip().strip("<>").strip()
+    out, warm = SPARES.answer(*build(text, src, me, ctx))
+    return out.strip().strip("<>").strip(), warm
 
 
 class H(BaseHTTPRequestHandler):
@@ -101,14 +98,14 @@ class H(BaseHTTPRequestHandler):
             return self.reply(503, {"error": "busy"})
         t = time.time()
         try:
-            out = translate(text, src, me, ctx)
+            out, warm = translate(text, src, me, ctx)
         except Exception as e:
             self.log_message("translate failed: %s", e)
             return self.reply(502, {"error": "translation failed"})
         finally:
             SLOTS.release()
         ms = int((time.time() - t) * 1000)
-        self.log_message("%s %d chars ctx %d %d ms", src, len(text), len(ctx) if isinstance(ctx, list) else 0, ms)
+        self.log_message("%s %d chars ctx %d %d ms%s", src, len(text), len(ctx) if isinstance(ctx, list) else 0, ms, "" if warm else " cold")
         self.reply(200, {"text": out, "ms": ms})
 
     def stt(self, query):
@@ -135,4 +132,7 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if not SECRET:
         raise SystemExit("ORIGIN_SECRET is not set")
+    for src in SYS:
+        SPARES.put(build("x", src)[0])
+    threading.Thread(target=SPARES.keep_fresh, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
