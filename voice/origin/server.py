@@ -1,7 +1,8 @@
 """Speech-to-text and translation origin for voice dictation.
 
 POST /stt?lang=es|en  body = the browser's own recording (mp4/webm/wav; ffmpeg decodes it)  ->  {"text": "...", "ms": 123}
-POST /translate  {"text": "...", "from": "en"|"es"}  ->  {"text": "...", "ms": 1234}
+POST /translate  {"text": "...", "from": "en"|"es", "me": "m"|"f"|"", "ctx": [{"from","text","out"}]}  ->  {"text": "...", "ms": 1234}
+                 me = the app owner's gender, ctx = the last few turns (prompt.py builds the request)
 Header X-Origin-Secret must match ORIGIN_SECRET. Only the Cloudflare Worker knows it.
 
 Speech-to-text is NVIDIA Parakeet TDT 0.6B v3 (CC-BY-4.0, int8 ONNX via onnx-asr) on this box's CPU:
@@ -18,8 +19,9 @@ import numpy as np
 import onnx_asr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from prompt import SYS, build, fix_places
+
 HERE = pathlib.Path(__file__).resolve().parent
-GLOSS = (HERE.parent / "glossary.txt").read_text()
 SECRET = os.environ.get("ORIGIN_SECRET", "")
 PORT = int(os.environ.get("PORT", "8791"))
 MAX_CHARS = 400
@@ -30,26 +32,6 @@ MAX_AUDIO = 1_000_000  # ~30 s of 16 kHz mono 16-bit WAV; a phone's AAC is far s
 EMPTY_DIR = pathlib.Path("/tmp/mx-voice-empty")  # clips that came back blank, kept for diagnosis (last 20)
 ASR = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", quantization="int8")
 ASR_LOCK = threading.Lock()  # one transcription at a time keeps all 4 cores on it
-
-SYS = {
-    "en": ("You are the translation engine inside an English-Spanish interpreter app used in Mexico. The user message is one thing a person said out loud. "
-           "Translate it; never answer it, never add to it, and keep the same speaker (I stays yo, you stays usted). "
-           "You translate English into Spanish as it is spoken in Mexico. "
-           "Always use Mexican vocabulary, never Spain Spanish words. "
-           "Address the listener as usted (a clerk, driver, waiter, doctor, mechanic, stranger) unless the English is clearly casual talk between friends. Never use vosotros. "
-           "Use this word list from our Mexican phrasebook whenever it applies:\n" + GLOSS +
-           "\n\nReply with the Spanish translation only: no quotes, no notes, no alternatives."),
-    "es": ("You are the translation engine inside an English-Spanish interpreter app used in Mexico. The user message is one thing a person said out loud. "
-           "Translate it; never answer it, never add to it, and keep the same speaker (yo stays I, usted stays you). "
-           "You translate Spanish as it is spoken in Mexico into natural, everyday American English. "
-           "Read Mexican words the Mexican way: un piquete is an insect bite, un cajero is an ATM, ¿pica? asks if food is spicy, "
-           "el cloro is bleach, la bomba at a gas station is the pump, cada tercer día is every other day, la pipa is a water truck. "
-           "The speech was transcribed by a machine, so fix obvious transcription slips from context, but never invent content. "
-           "Use this word list from our Mexican phrasebook whenever it applies:\n" + GLOSS +
-           "\n\nReply with the English translation only: no quotes, no notes, no alternatives."),
-}
-ASK = {"en": "Translate this into Mexican Spanish:\n<<<{}>>>", "es": "Translate this into English:\n<<<{}>>>"}
-
 
 def decode(data):
     """Any browser recording -> 16 kHz mono float32. Decoding here, not in the page, because Safari's
@@ -66,7 +48,7 @@ def decode(data):
 
 def transcribe(a):
     with ASR_LOCK:
-        return ASR.recognize(a, sample_rate=16000).strip()
+        return fix_places(ASR.recognize(a, sample_rate=16000).strip())
 
 
 def keep_empty(data, ctype):
@@ -76,9 +58,10 @@ def keep_empty(data, ctype):
         old.unlink()
 
 
-def translate(text, src):
-    cmd = ["claude", "-p", "--model", "opus", "--effort", "low", "--system-prompt", SYS[src], "--tools", "",
-           "--output-format", "json", "--setting-sources", "", ASK[src].format(text)]
+def translate(text, src, me="", ctx=()):
+    system, ask = build(text, src, me, ctx)
+    cmd = ["claude", "-p", "--model", "opus", "--effort", "low", "--system-prompt", system, "--tools", "",
+           "--output-format", "json", "--setting-sources", "", ask]
     p = subprocess.run(cmd, capture_output=True, text=True, env=ENV, timeout=60, cwd="/tmp")
     d = json.loads(p.stdout)
     if d.get("is_error"):
@@ -107,8 +90,9 @@ class H(BaseHTTPRequestHandler):
         if path == "/stt":
             return self.stt(query)
         try:
-            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 8192)))
+            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 16384)))
             text, src = str(body.get("text", "")).strip(), body.get("from")
+            me, ctx = body.get("me"), body.get("ctx")
         except Exception:
             return self.reply(400, {"error": "bad json"})
         if src not in SYS or not text or len(text) > MAX_CHARS:
@@ -117,14 +101,14 @@ class H(BaseHTTPRequestHandler):
             return self.reply(503, {"error": "busy"})
         t = time.time()
         try:
-            out = translate(text, src)
+            out = translate(text, src, me, ctx)
         except Exception as e:
             self.log_message("translate failed: %s", e)
             return self.reply(502, {"error": "translation failed"})
         finally:
             SLOTS.release()
         ms = int((time.time() - t) * 1000)
-        self.log_message("%s %d chars %d ms", src, len(text), ms)
+        self.log_message("%s %d chars ctx %d %d ms", src, len(text), len(ctx) if isinstance(ctx, list) else 0, ms)
         self.reply(200, {"text": out, "ms": ms})
 
     def stt(self, query):

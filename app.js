@@ -34,61 +34,43 @@
     pickVoice();
     speechSynthesis.addEventListener?.("voiceschanged", pickVoice);
   }
-  function speak(text) {
+  function speak(text, rate = 0.85) {
     if (!("speechSynthesis" in window)) return;
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text.replace(/…/g, " ").replace(/\s\/\s/g, ", "));
     u.lang = voice ? voice.lang : "es-MX";
     if (voice) u.voice = voice;
-    u.rate = 0.85;
+    u.rate = rate;
     speechSynthesis.speak(u);
   }
   window.oraleSpeak = speak;
 
   // ---------- Categories ----------
+  const count = (id) => PHRASES.filter((p) => p.cat === id).length;
+  const CHECK = '<span class="here" aria-label="You are here"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>';
   function renderCats() {
-    const track = $("cats").querySelector(".track");
-    const left = track ? track.scrollLeft : 0;
-    $("cats").innerHTML = '<div class="track">' + CATEGORIES
-      .map((c) => {
-        const n = PHRASES.filter((p) => p.cat === c.id).length;
-        return `<button class="chip${c.id === state.cat ? " active" : ""}" data-cat="${c.id}" aria-label="${c.name}, ${n} phrases"><span class="ic">${c.icon}</span><span class="nm">${c.short || c.name}</span></button>`;
-      })
-      .join("") + "</div>";
-    watchTrack($("cats").querySelector(".track"), left);
     const c = catById[state.cat];
     document.body.dataset.cat = c.id;
-    $("heroIc").textContent = c.icon;
     $("heroName").textContent = c.name;
-    $("heroSub").textContent = `${c.es} · ${c.topics.length} topics · ${PHRASES.filter(inCat).length} phrases`;
-    const tc = getComputedStyle(document.body).getPropertyValue("--accent").trim();
-    if (tc) document.querySelector('meta[name="theme-color"]').content = tc;
+    $("heroSub").textContent = `${c.es}, ${count(c.id)} phrases`;
+    $("catsGrid").innerHTML = CATEGORIES.map((x) =>
+      `<button class="cat" data-cat="${x.id}"${x.id === c.id ? ' aria-current="true"' : ""}><span class="nm">${x.name}</span><span class="sp">${x.es}</span>${x.id === c.id ? CHECK : ""}</button>`).join("");
+    tintBar();
   }
-  // The bar scrolls sideways; fade whichever edge has more tabs past it and keep the active tab in view.
-  function watchTrack(t, left) {
-    t.scrollLeft = left;
-    const a = t.querySelector(".active");
-    if (a) {
-      const pad = 36;
-      if (a.offsetLeft - pad < t.scrollLeft) t.scrollLeft = a.offsetLeft - pad;
-      else if (a.offsetLeft + a.offsetWidth + pad > t.scrollLeft + t.clientWidth) t.scrollLeft = a.offsetLeft + a.offsetWidth + pad - t.clientWidth;
-    }
-    const edges = () => {
-      $("cats").classList.toggle("more-left", t.scrollLeft > 2);
-      $("cats").classList.toggle("more-right", t.scrollLeft + t.clientWidth < t.scrollWidth - 2);
-    };
-    t.addEventListener("scroll", edges, { passive: true });
-    t.addEventListener("wheel", (e) => {
-      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { t.scrollLeft += e.deltaY; e.preventDefault(); }
-    }, { passive: false });
-    edges();
+  // The browser's own bar takes the colour of whatever wall is at the top
+  function tintBar() {
+    const v = state.mode === "talk" ? "--night" : "--wall";
+    document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.body).getPropertyValue(v).trim();
   }
-  addEventListener("resize", () => { const t = $("cats").querySelector(".track"); if (t) t.dispatchEvent(new Event("scroll")); });
-  $("cats").addEventListener("click", (e) => {
-    const b = e.target.closest(".chip");
+  $("catBtn").addEventListener("click", () => $("cats").showModal());
+  $("catsClose").addEventListener("click", () => $("cats").close());
+  $("catsGrid").addEventListener("click", (e) => {
+    const b = e.target.closest(".cat");
     if (!b) return;
+    $("cats").close();
     state.cat = b.dataset.cat;
     store.set("cat", state.cat);
+    $("search").value = "";
     renderCats();
     buildDeck(false);
     renderList();
@@ -134,12 +116,8 @@
 
     const p = PHRASES[state.deck[0]];
     setFlipped(false, false);
-    const tag = `${catById[p.cat].icon} ${catById[p.cat].es}`;
-    $("frontTag").textContent = tag;
-    $("backTag").textContent = tag;
     const front = $("frontText");
     front.textContent = state.dir === "en" ? p.en : p.es;
-    front.classList.toggle("is-es", state.dir === "es");
     $("backEs").textContent = p.es;
     $("backPr").textContent = p.pr;
     $("backEn").textContent = p.en;
@@ -233,7 +211,7 @@
   const row = (p, where) => `
         <li class="item${p.kind === "hear" ? " hear" : ""}">
           <div class="txt">
-            ${where ? `<div class="l-where">${catById[p.cat].icon} ${esc(catById[p.cat].name)} · ${esc(topicOf(p).name)}</div>` : ""}
+            ${where ? `<div class="l-where">${esc(catById[p.cat].name)}, ${esc(topicOf(p).name.toLowerCase())}</div>` : ""}
             <div class="l-es">${esc(p.es)}</div>
             <div class="l-pr">${esc(p.pr)}</div>
             <div class="l-en">${esc(p.en)}</div>
@@ -257,8 +235,8 @@
       return `
       <details class="topic" data-topic="${t.id}"${state.open.has(cat.id + ":" + t.id) ? " open" : ""}>
         <summary><span class="t-ic">${t.icon}</span><span class="t-name">${esc(t.name)}<span class="t-es">${esc(t.es)}</span></span><span class="t-n">${ps.length}</span><span class="chev" aria-hidden="true"></span></summary>
-        ${say.length ? `<h3>You ask</h3><ul class="list">${say.map((p) => row(p)).join("")}</ul>` : ""}
-        ${hear.length ? `<h3 class="h-hear">You'll hear</h3><ul class="list">${hear.map((p) => row(p)).join("")}</ul>` : ""}
+        ${say.length ? `<h3>You say</h3><ul class="list">${say.map((p) => row(p)).join("")}</ul>` : ""}
+        ${hear.length ? `<section class="sec-hear"><h3>You'll hear</h3><ul class="list">${hear.map((p) => row(p)).join("")}</ul></section>` : ""}
         ${words.length ? `<h3>Words</h3><div class="words">${words.map(word).join("")}</div>` : ""}
       </details>`;
     }).join("");
@@ -267,7 +245,7 @@
   function syncToggleAll() {
     const ds = [...document.querySelectorAll(".topic")];
     $("toggleAll").textContent = ds.length && ds.every((d) => d.open) ? "Close all" : "Open all";
-    $("listCount").textContent = "Tap a topic to open it";
+    $("listCount").textContent = `${ds.length} topics`;
   }
   function saveOpen() {
     state.open = new Set([...state.open].filter((k) => !k.startsWith(state.cat + ":")));
@@ -300,13 +278,21 @@
     const b = e.target.closest("[data-show]");
     if (b) {
       const p = PHRASES[+b.dataset.show];
-      $("showEs").textContent = p.es;
-      $("showEn").textContent = p.en;
-      $("show").classList.remove("hidden");
+      show(p.es, p.en);
       speak(p.es);
     }
   });
-  $("show").addEventListener("click", () => $("show").classList.add("hidden"));
+  // who = "you" or "they" from Talk; without it the overlay takes the situation's colour
+  function show(es, en, who = "") {
+    $("showEs").textContent = es;
+    $("showEn").textContent = en;
+    $("show").className = `show ${who}${es.length > 60 ? " long" : ""}`;
+    $("show").scrollTop = 0;
+  }
+  window.oraleShow = show;
+  const hideShow = () => $("show").classList.add("hidden");
+  $("show").addEventListener("click", hideShow);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideShow(); });
 
   // ---------- Mode switch ----------
   document.querySelectorAll(".mode").forEach((b) =>
@@ -319,7 +305,9 @@
       $("cardsView").classList.toggle("hidden", state.mode !== "cards");
       $("listView").classList.toggle("hidden", state.mode !== "list");
       $("talkView").classList.toggle("hidden", state.mode !== "talk");
-      document.body.classList.toggle("talking", state.mode === "talk");
+      document.body.dataset.mode = state.mode;
+      tintBar();
+      scrollTo({ top: 0 });
     }));
 
   if (!catById[state.cat]) state.cat = "garden";

@@ -1,6 +1,6 @@
 // mx-voice: the public half of voice dictation.
 //   POST /stt?lang=es|en   body = the browser's own recording (the origin decodes it) -> {text}
-//   POST /translate        {"text", "from": "en"|"es"}                   -> {text, ms}
+//   POST /translate        {"text", "from": "en"|"es", "me": "m"|"f"|"", "ctx": [{from,text,out}]} -> {text, ms}
 // Both forward to the oracle-vm origin with the shared secret, over the ORIGIN binding (Workers VPC -> Cloudflare Tunnel
 // mx-voice-origin -> 127.0.0.1:8791; the origin has no public hostname): /stt runs Parakeet on its CPU (free, no quota),
 // /translate runs claude -p on the Max plan. No Anthropic key lives here, by rule.
@@ -8,6 +8,7 @@
 const ALLOWED = ["https://paulrenzi.github.io", "http://localhost:8765"];
 const MAX_AUDIO = 1_000_000; // ~30 s of 16 kHz mono 16-bit WAV
 const MAX_TEXT = 400;
+const MAX_CTX = 4; // earlier lines sent along so "it" and "the red one" make sense
 
 function cors(req) {
   const o = req.headers.get("Origin");
@@ -51,7 +52,11 @@ async function translate(req, env) {
   try { body = await req.json(); } catch { return json(req, 400, { error: "bad json" }); }
   const text = String(body.text || "").trim();
   if (!text || text.length > MAX_TEXT || (body.from !== "en" && body.from !== "es")) return json(req, 400, { error: "need text and from en|es" });
-  return forward(req, env, "/translate", "application/json", JSON.stringify({ text, from: body.from }));
+  const me = body.me === "m" || body.me === "f" ? body.me : "";
+  const ctx = (Array.isArray(body.ctx) ? body.ctx : []).slice(-MAX_CTX)
+    .filter((t) => t && (t.from === "en" || t.from === "es") && t.text)
+    .map((t) => ({ from: t.from, text: String(t.text).slice(0, MAX_TEXT), out: String(t.out || "").slice(0, MAX_TEXT) }));
+  return forward(req, env, "/translate", "application/json", JSON.stringify({ text, from: body.from, me, ctx }));
 }
 
 export default {

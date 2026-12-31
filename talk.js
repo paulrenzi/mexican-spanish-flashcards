@@ -1,72 +1,111 @@
-// Talk: say it in English or Spanish, see it in both. Mic -> Parakeet on our server (/stt) -> phrasebook match or Claude (/translate).
+// Talk: say it in English or Spanish, see it in the other. Mic -> Parakeet on our server (/stt) -> exact phrasebook match or Claude (/translate).
 (() => {
   const API = "https://mx-voice.paulmichaelrenzi.workers.dev";
   const MAX_SECONDS = 15;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-  // ---------- Phrasebook match: a curated phrase beats any model (the only thing that gets "piquete" right) ----------
-  const norm = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
-    .replace(/\([^)]*\)/g, " ").replace(/[¿?¡!.,;:"“”'’…]/g, " ")
-    .replace(/^\s*(el|la|los|las|the|a|an)\s+/, "").replace(/\s+/g, " ").trim();
-  function lev(a, b) {
-    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-    for (let i = 1; i <= a.length; i++) {
-      const cur = [i];
-      for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-      prev = cur;
-    }
-    return prev[b.length];
-  }
-  // One entry per alternative ("seco / húmedo" gives two), skipping fill-in-the-blank phrases.
-  const INDEX = { es: [], en: [] };
+  // ---------- Phrasebook match ----------
+  // Exact or nothing. "Close enough" once answered "sin leche" with "with milk" and "Está lejos." with "Is it far?",
+  // so accents, question marks and "No, ..." all count, and anything not word for word goes to Claude.
+  const norm = (s) => {
+    const q = /[¿?]/.test(s) ? "?" : "";
+    return q + s.normalize("NFC").toLowerCase().replace(/\bno\s*,/g, "no|")
+      .replace(/[¿?¡!.,;:"“”…]/g, " ").replace(/’/g, "'").replace(/\s+/g, " ").trim();
+  };
+  const bare = (n) => n.replace(/^(el|la|los|las|the|a|an) /, ""); // "la cubeta" = "cubeta", for single words only
+  const plain = (s) => s.replace(/\s*\([^)]*\)/g, "").trim();
+  const GENDERED = /\b(soy|estoy|me quedé)\s+\S*[oa]s?\b/i; // "Soy alérgico": depends on who is speaking, so Claude does it
+  const INDEX = { es: new Map(), en: new Map() };
+  const add = (lang, key, p, other) => {
+    if (!key) return;
+    const e = INDEX[lang].get(key);
+    if (!e) INDEX[lang].set(key, { p, other });
+    else if (p.kind === "word" && e.other && bare(norm(e.other)) !== bare(norm(other))) e.other = null; // one word, two meanings
+  };
   PHRASES.forEach((p) => {
-    if (/…|\.\.\./.test(p.es + p.en)) return;
-    for (const lang of ["es", "en"]) {
-      const alts = p[lang].split(" / ");
-      const other = p[lang === "es" ? "en" : "es"].split(" / ");
-      alts.forEach((a, i) => {
-        const n = norm(a);
-        if (n) INDEX[lang].push({ n, p, text: a.replace(/\s*\([^)]*\)/g, "").trim(), other: (other.length === alts.length ? other[i] : p[lang === "es" ? "en" : "es"]).replace(/\s*\([^)]*\)/g, "").trim() });
-      });
+    if (/…|\.\.\./.test(p.es + p.en)) return; // fill in the blank
+    const es = plain(p.es), en = plain(p.en);
+    if (p.kind !== "word") {
+      if (/ \/ /.test(es + en)) return; // "para aquí / para llevar" is two phrases in one
+      add("es", norm(es), p, en);
+      if (!GENDERED.test(es)) add("en", norm(en), p, es);
+      return;
     }
+    const a = es.split(" / "), b = en.split(" / ");
+    a.forEach((x, i) => add("es", bare(norm(x)), p, a.length === b.length ? b[i] : en));
+    b.forEach((x, i) => add("en", bare(norm(x)), p, a.length === b.length ? a[i] : es));
   });
-  const MIN_SIMILARITY = 0.88;
   function matchPhrase(text, lang) {
-    const n = norm(text);
-    if (!n) return null;
-    let best = null, bestScore = 0;
-    for (const e of INDEX[lang]) {
-      if (Math.abs(e.n.length - n.length) > n.length * (1 - MIN_SIMILARITY) + 1) continue;
-      const score = 1 - lev(n, e.n) / Math.max(n.length, e.n.length);
-      if (score > bestScore) { best = e; bestScore = score; }
-    }
-    return bestScore >= MIN_SIMILARITY ? { ...best, score: bestScore } : null;
+    const n = norm(text), hit = INDEX[lang].get(n);
+    if (hit?.other) return hit;
+    const w = INDEX[lang].get(bare(n));
+    return w?.other && w.p.kind === "word" ? w : null;
   }
-  window.matchPhrase = matchPhrase; // used by tests/render_check.py
+  window.matchPhrase = matchPhrase; // used by tests/
 
-  // ---------- Turns ----------
-  function addTurn(from) {
+  // ---------- What Claude is told besides the line itself: who I am, and the last few turns ----------
+  const MAX_CTX = 4, CTX_MINUTES = 15;
+  let history = [];
+  const context = () => history.filter((t) => Date.now() - t.at < CTX_MINUTES * 60000).slice(-MAX_CTX).map(({ from, text, out }) => ({ from, text, out }));
+  let me = "";
+  try { me = localStorage.getItem("orale:me") || ""; } catch {}
+  const paintMe = () => document.querySelectorAll("[data-me]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.me === me));
+  document.querySelectorAll("[data-me]").forEach((b) => b.addEventListener("click", () => {
+    me = b.dataset.me;
+    try { localStorage.setItem("orale:me", me); } catch {}
+    paintMe();
+  }));
+  paintMe();
+
+  // ---------- Turns: newest at the bottom, next to the mics ----------
+  function toEnd() { $("turns").scrollTop = $("turns").scrollHeight; }
+  function addTurn(from, msg) {
     const li = document.createElement("li");
     li.className = "turn from-" + from;
-    li.innerHTML = `<div class="t-who">${from === "en" ? "🇺🇸 You said" : "🇲🇽 They said"}</div><div class="t-body"><p class="t-wait">Listening…</p></div>`;
-    $("turns").prepend(li);
-    $("talkEmpty").classList.add("hidden");
+    li.innerHTML = `<p class="t-wait">${esc(msg)}</p>`;
+    $("turns").append(li);
+    $("talkClear").classList.remove("hidden");
+    toEnd();
     return li;
   }
-  function setWait(li, msg) { li.querySelector(".t-body").innerHTML = `<p class="t-wait">${esc(msg)}</p>`; }
+  function setWait(li, msg, heard) {
+    li.innerHTML = (heard ? `<p class="t-heard">${esc(heard)}</p>` : "") + `<p class="t-wait">${esc(msg)}</p>`;
+    toEnd();
+  }
   function setError(li, msg, heard) {
     li.classList.add("err");
-    li.querySelector(".t-body").innerHTML = (heard ? `<p class="t-heard">“${esc(heard)}”</p>` : "") + `<p class="t-err">${esc(msg)}</p>`;
+    li.innerHTML = (heard ? `<p class="t-heard">${esc(heard)}</p>` : "") + `<p class="t-err">${esc(msg)}</p>`;
+    toEnd();
   }
-  function setResult(li, es, en, source) {
-    li.querySelector(".t-body").innerHTML = `
-      <p class="t-es">${esc(es)}</p>
-      <p class="t-en">${esc(en)}</p>
-      <div class="t-foot"><span class="t-src ${source === "phrasebook" ? "book" : ""}">${source === "phrasebook" ? "From the phrasebook" : "Translated by Claude"}</span>
-      <button class="t-say" aria-label="Hear it in Spanish"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none"/></svg></button></div>`;
+  const SPK = '<svg class="spk" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>';
+  const BIG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/></svg>';
+  function setResult(li, from, text, out, source) {
+    const [es, en] = from === "en" ? [out, text] : [text, out];
+    li.innerHTML = `
+      <p class="t-heard" lang="${from}">${esc(text)}</p>
+      <p class="t-out${out.length > 90 ? " long" : ""}" lang="${from === "en" ? "es" : "en"}">${esc(out)}</p>
+      <div class="t-foot"><span class="t-src">${source === "phrasebook" ? "From the phrasebook" : "Translated by Claude"}</span>
+        <span class="t-acts">
+          <button class="t-slow" aria-label="Hear the Spanish slowly">Slow</button>
+          <button class="t-say" aria-label="Hear the Spanish">${SPK}</button>
+          <button class="t-big" aria-label="Show the Spanish big">${BIG}</button>
+        </span></div>`;
     li.querySelector(".t-say").addEventListener("click", () => window.oraleSpeak(es));
+    li.querySelector(".t-slow").addEventListener("click", () => window.oraleSpeak(es, 0.55));
+    li.querySelector(".t-big").addEventListener("click", () => window.oraleShow(es, en, from === "en" ? "you" : "they"));
+    toEnd();
+    if (!li.isConnected) return; // chat was cleared while this was on its way
+    history.push({ from, text, out, at: Date.now() });
+    if (from === "en") window.oraleSpeak(es);
   }
+  $("talkClear").addEventListener("click", () => {
+    if (rec) return;
+    history = [];
+    $("turns").innerHTML = "";
+    $("talkClear").classList.add("hidden");
+    window.speechSynthesis?.cancel();
+  });
   const MESSAGES = {
     origin_not_connected: "The voice server isn't connected yet. Typed phrasebook phrases still work.",
     origin_unreachable: "The voice server didn't answer. Try again in a moment.",
@@ -76,23 +115,18 @@
   const why = (d, fallback) => MESSAGES[d && d.error] || fallback;
 
   async function handleText(text, from, li) {
-    const m = matchPhrase(text, from);
-    if (m) {
-      const [es, en] = from === "en" ? [m.other, text] : [text, m.other];
-      setResult(li, es, en, "phrasebook");
-      if (from === "en") window.oraleSpeak(es);
-      return;
-    }
-    setWait(li, "Translating…");
+    const m = matchPhrase(text, from), ctx = context();
+    const book = () => setResult(li, from, text, m.other, "phrasebook");
+    // Mid-conversation a lone word leans on what was just said ("light": la luz, or ligero?), so Claude gets it.
+    if (m && !(m.p.kind === "word" && ctx.length)) return book();
+    setWait(li, "Translating…", text);
     let r, d;
     try {
-      r = await fetch(API + "/translate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, from }) });
+      r = await fetch(API + "/translate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, from, me, ctx }) });
       d = await r.json();
-    } catch { return setError(li, "No connection to the translator.", text); }
-    if (!r.ok || !d.text) return setError(li, why(d, "Translation failed. Try again."), text);
-    const [es, en] = from === "en" ? [d.text, text] : [text, d.text];
-    setResult(li, es, en, "claude");
-    if (from === "en") window.oraleSpeak(es);
+    } catch { return m ? book() : setError(li, "No connection to the translator.", text); }
+    if (!r.ok || !d.text) return m ? book() : setError(li, why(d, "Translation failed. Try again."), text);
+    setResult(li, from, text, d.text, "claude");
   }
 
   // ---------- Recording: sent as the browser made it (Safari mp4, Chrome webm); the server decodes it ----------
@@ -103,21 +137,20 @@
       const on = b.dataset.from === from;
       b.classList.toggle("rec", on);
       b.disabled = !!from && !on;
-      b.querySelector(".m-hint").textContent = on ? "Tap to stop" : b.dataset.hint;
+      b.querySelector(".m-hint").textContent = on ? b.dataset.stop : b.dataset.hint;
     });
   }
 
   async function start(from) {
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-      const li = addTurn(from);
-      return setError(li, "This browser can't record audio. Type it instead.");
-    }
+    window.speechSynthesis?.cancel(); // or the mic hears the phone talking
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+      return setError(addTurn(from, ""), "This browser can't record audio. Type it instead.");
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch { const li = addTurn(from); return setError(li, "Microphone access was blocked. Allow it in your browser settings, or type instead."); }
+    catch { return setError(addTurn(from, ""), "Microphone access was blocked. Allow it in your browser settings, or type instead."); }
     const chunks = [];
     const mr = new MediaRecorder(stream);
-    const li = addTurn(from);
+    const li = addTurn(from, from === "en" ? "Listening…" : "Escuchando…");
     const began = Date.now();
     rec = { mr, from, li, timer: setTimeout(stop, MAX_SECONDS * 1000) };
     mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
@@ -154,6 +187,7 @@
       const text = $("talkText").value.trim();
       if (!text) return $("talkText").focus();
       $("talkText").value = "";
-      handleText(text, b.dataset.typeFrom, addTurn(b.dataset.typeFrom));
+      $("talkText").blur();
+      handleText(text, b.dataset.typeFrom, addTurn(b.dataset.typeFrom, "Translating…"));
     }));
 })();

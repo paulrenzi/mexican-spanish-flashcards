@@ -5,38 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>¡Órale! Mexican Spanish Phrasebook</title>
   <meta name="description" content="A Mexican Spanish phrasebook by situation: everyday, restaurants, stores, the garden center, the gas station, the pharmacy, the doctor and dentist, house cleaning, home repairs, taxis, police stops, the bank and buying a house.">
-  <meta name="theme-color" content="#0f6b4f">
+  <meta name="theme-color" content="#0B7A57">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="¡Órale!">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="preload" href="fonts/gabarito.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
-<body data-cat="garden">
-  <header class="top">
-    <div class="brand">
-      <span class="logo" aria-hidden="true">¡Ó!</span>
-      <div>
-        <h1>¡Órale!</h1>
-        <span class="sub">Mexican Spanish</span>
-      </div>
-    </div>
-    <div class="modes" role="tablist" aria-label="View">
-      <button class="mode active" data-mode="list" role="tab" aria-selected="true">Phrases</button>
-      <button class="mode" data-mode="cards" role="tab" aria-selected="false">Practice</button>
-      <button class="mode" data-mode="talk" role="tab" aria-selected="false">Talk</button>
-    </div>
+<body data-cat="garden" data-mode="list">
+  <header class="wall" id="hero">
+    <h1 class="wordmark">¡Órale!</h1>
+    <button class="place" id="catBtn" aria-haspopup="dialog" aria-label="Change situation">
+      <span class="place-txt">
+        <span class="place-name" id="heroName"></span>
+        <span class="place-sub" id="heroSub"></span>
+      </span>
+      <span class="place-more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg>Situations</span>
+    </button>
   </header>
-
-  <section class="hero" id="hero" aria-live="polite">
-    <span class="hero-ic" id="heroIc"></span>
-    <div class="hero-txt">
-      <h2 id="heroName"></h2>
-      <p id="heroSub"></p>
-    </div>
-  </section>
 
   <main id="cardsView" class="hidden">
     <div class="progress-row">
@@ -48,12 +37,10 @@
     <div class="stage" id="stage">
       <div class="card" id="card" tabindex="0" aria-live="polite">
         <div class="face front">
-          <span class="tag" id="frontTag"></span>
           <p class="prompt" id="frontText"></p>
-          <span class="hint">Tap to flip</span>
+          <span class="hint">Tap to flip, swipe right if you know it</span>
         </div>
         <div class="face back">
-          <span class="tag" id="backTag"></span>
           <p class="es" id="backEs"></p>
           <p class="pr" id="backPr"></p>
           <p class="en" id="backEn"></p>
@@ -61,7 +48,6 @@
         </div>
       </div>
       <div class="done hidden" id="done">
-        <div class="big">🎉</div>
         <h2>¡Felicidades!</h2>
         <p id="doneText"></p>
         <button class="btn primary" id="doneReset">Start this deck again</button>
@@ -69,12 +55,10 @@
     </div>
 
     <div class="actions" id="actions">
-      <button class="btn again" id="againBtn" aria-label="Show again later">↺ <span>Again</span></button>
-      <button class="btn speak" id="speakBtn" aria-label="Hear it in Spanish"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none"/></svg></button>
-      <button class="btn got" id="gotBtn" aria-label="I know this one">✓ <span>Got it</span></button>
+      <button class="btn again" id="againBtn" aria-label="Show again later">Again</button>
+      <button class="btn speak" id="speakBtn" aria-label="Hear it in Spanish"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg></button>
+      <button class="btn got" id="gotBtn" aria-label="I know this one">Got it</button>
     </div>
-    <p class="swipe-hint">Swipe right if you know it, left to see it again</p>
-
     <div class="tools">
       <button class="link" id="shuffleBtn">Shuffle</button>
       <button class="link" id="resetBtn">Reset progress</button>
@@ -89,28 +73,48 @@
     <div class="list-tools"><span id="listCount"></span><button class="link" id="toggleAll">Open all</button></div>
     <div id="topics"></div>
     <ul class="list hidden" id="list"></ul>
-    <p class="foot">Tap a topic to open it · speaker plays it aloud · expand shows it big for the staff · works offline</p>
   </main>
 
   <main id="talkView" class="hidden">
+    <div class="talk-top">
+      <div class="me" role="group" aria-label="I am a">
+        <span>I'm a</span>
+        <button data-me="m" aria-pressed="false">man</button>
+        <button data-me="f" aria-pressed="false">woman</button>
+      </div>
+      <button class="fresh hidden" id="talkClear">New chat</button>
+    </div>
+    <ul class="turns" id="turns" aria-live="polite"></ul>
     <div class="mics">
-      <button class="mic" data-from="en" data-hint="Tap, speak English"><span class="m-flag">🇺🇸</span><span class="m-name">I speak</span><span class="m-hint">Tap, speak English</span></button>
-      <button class="mic" data-from="es" data-hint="Toque y hable español"><span class="m-flag">🇲🇽</span><span class="m-name">They speak</span><span class="m-hint">Toque y hable español</span></button>
+      <button class="mic" data-from="en" data-hint="Tap and speak" data-stop="Tap to stop">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>
+        <span class="m-txt"><span class="m-name">English</span><span class="m-hint">Tap and speak</span></span>
+      </button>
+      <button class="mic" data-from="es" data-hint="Toque y hable" data-stop="Toque para terminar" lang="es">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>
+        <span class="m-txt"><span class="m-name">Español</span><span class="m-hint">Toque y hable</span></span>
+      </button>
     </div>
     <div class="type-row">
-      <input type="text" id="talkText" placeholder="Or type it" autocomplete="off" aria-label="Type something to translate">
-      <button class="type-go" data-type-from="en" aria-label="Translate from English">🇺🇸→</button>
-      <button class="type-go" data-type-from="es" aria-label="Translate from Spanish">🇲🇽→</button>
+      <input type="text" id="talkText" placeholder="Or type it here" autocomplete="off" maxlength="400" aria-label="Type something to translate">
+      <button class="type-go" data-type-from="en" aria-label="Translate from English">English</button>
+      <button class="type-go" data-type-from="es" aria-label="Translate from Spanish">Español</button>
     </div>
-    <p class="talk-empty" id="talkEmpty">Say something in English and it comes out in Mexican Spanish, spoken aloud. Tap 🇲🇽 to hear what they say back in English.</p>
-    <ul class="turns" id="turns"></ul>
-    <p class="foot">Needs a connection · phrasebook phrases are matched first · everything else is translated by Claude</p>
   </main>
 
-  <nav class="cats" id="cats" aria-label="Situations"></nav>
+  <nav class="modes" role="tablist" aria-label="View">
+    <button class="mode active" data-mode="list" role="tab" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11M9 8h6"/></svg>Phrases</button>
+    <button class="mode" data-mode="talk" role="tab" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>Talk</button>
+    <button class="mode" data-mode="cards" role="tab" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h12v12H4z"/><path d="M8 8V4h12v12h-4"/></svg>Practice</button>
+  </nav>
+
+  <dialog class="cats" id="cats" aria-label="Situations">
+    <div class="cats-top"><h2>Situations</h2><button class="cats-x" id="catsClose" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="cats-grid" id="catsGrid"></div>
+  </dialog>
 
   <div class="show hidden" id="show" role="dialog" aria-label="Phrase shown large">
-    <p class="show-es" id="showEs"></p>
+    <p class="show-es" id="showEs" lang="es"></p>
     <p class="show-en" id="showEn"></p>
     <p class="show-hint">Tap anywhere to close</p>
   </div>
