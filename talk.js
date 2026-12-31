@@ -66,6 +66,7 @@
   const canHear = () => !!pack()?.canHear();
   let lostAt = 0;
   const noSignal = () => !navigator.onLine || Date.now() - lostAt < LOST_FOR;
+  window.oraleNoSignal = noSignal; // sound.js asks too
   async function server(path, opts, ms) {
     const c = new AbortController(), timer = setTimeout(() => c.abort(), ms);
     try {
@@ -87,29 +88,34 @@
     const s = pack()?.status;
     if (!s) return;
     const got = `${mb(s.got)} of ${mb(s.total)} MB`, lost = noSignal(), chat = !!$("turns").children.length;
-    const line = s.state === "loading" ? ["Downloading, keep this open", got]
+    const quiet = s.state === "ready" && s.voice !== "ready"; // translates, but cannot say it
+    const busy = s.state === "loading" || (quiet && s.voice === "loading"), some = s.state === "partial" || (quiet && s.got > 0 && !busy);
+    const line = quiet && busy ? ["Getting the voice, keep this open", got]
+      : quiet && !lost ? (some ? [s.error ? "Voice download stopped" : "Voice download paused", got] : chat ? null : ["Hear it without signal too", "Get the voice"])
+      : s.state === "loading" ? ["Downloading, keep this open", got]
       : s.state === "partial" ? [s.error ? "Download stopped" : "Download paused", got]
       : s.state === "ready" ? (lost ? ["No signal. Translating on this phone", ""] : chat ? null : ["Ready to work without signal", ""])
       : s.state === "none" ? (lost ? ["No signal. Phrases still work", "Why?"] : chat ? null : ["Make Talk work without signal", "Get it"]) : null;
     $("packBar").classList.toggle("hidden", !line);
-    $("packBar").style.setProperty("--done", s.state === "loading" || s.state === "partial" ? s.got / s.total : 0);
+    $("packBar").style.setProperty("--done", busy || some ? s.got / s.total : 0);
     if (line) { $("packBarTxt").textContent = line[0]; $("packBarMore").textContent = line[1]; }
     $("packText").textContent = {
       checking: "One moment…",
       none: `Download the translator to this phone and Talk works with no signal: it hears both languages and translates them right here. It's ${mb(s.total)} MB, so use Wi-Fi.`,
       loading: "Keep Órale open until it finishes. If it gets cut off, it picks up where it stopped.",
       partial: s.error || "What you have is saved. It picks up where it stopped.",
-      ready: "It's on this phone. When there's no signal, or not enough, Talk switches to it by itself.",
+      ready: quiet ? s.error || `The translator is on this phone, but without its voice. Add it and Talk also says the Spanish out loud with no signal. It's ${mb(s.voiceSize)} MB, so use Wi-Fi.`
+        : "It's on this phone. When there's no signal, or not enough, Talk switches to it by itself.",
       unsupported: "This browser won't let Órale store the translator. A private window can cause that.",
     }[s.state];
     $("packNote").textContent = s.state === "none" && inSafariTab
       ? "Do this in the Órale app on your home screen. A download made here in Safari stays in Safari."
       : s.state === "ready" && !s.speech ? "Listening without signal is off, because Órale closed while starting it. Typing still works, and so does the microphone key on your keyboard."
       : "Offline translations are rougher than the ones you get with signal.";
-    $("packProg").classList.toggle("hidden", s.state !== "loading" && s.state !== "partial");
+    $("packProg").classList.toggle("hidden", !busy && !some);
     $("packFill").style.width = (100 * s.got) / s.total + "%";
     $("packGot").textContent = got;
-    const go = { none: `Download ${mb(s.total)} MB`, loading: "Pause", partial: "Carry on" }[s.state] || (s.state === "ready" && !s.speech ? "Try listening again" : "");
+    const go = quiet ? (busy ? "Pause" : some ? "Carry on" : `Get the voice, ${mb(s.voiceSize)} MB`) : { none: `Download ${mb(s.total)} MB`, loading: "Pause", partial: "Carry on" }[s.state] || (s.state === "ready" && !s.speech ? "Try listening again" : "");
     $("packGo").textContent = go;
     $("packGo").classList.toggle("hidden", !go);
     $("packRemove").classList.toggle("hidden", s.state !== "ready" && s.state !== "partial");
@@ -129,7 +135,7 @@
   $("pack").addEventListener("click", (e) => e.target === $("pack") && $("pack").close());
   $("packGo").addEventListener("click", () => {
     const s = pack().status;
-    if (s.state === "loading") pack().pause(); else if (s.state === "ready") pack().retrySpeech(); else pack().download();
+    if (s.state === "loading" || s.voice === "loading") pack().pause(); else if (s.state === "ready" && s.voice === "ready") pack().retrySpeech(); else pack().download();
   });
   $("packRemove").addEventListener("click", () => { warmed = false; pack().remove(); });
 
@@ -167,13 +173,13 @@
           <button class="t-say" aria-label="Hear the Spanish">${SPK}</button>
           <button class="t-big" aria-label="Show the Spanish big">${BIG}</button>
         </span></div>`;
-    li.querySelector(".t-say").addEventListener("click", () => window.oraleSpeak(es));
-    li.querySelector(".t-slow").addEventListener("click", () => window.oraleSpeak(es, 0.55));
+    li.querySelector(".t-say").addEventListener("click", (e) => window.oraleSay(es, { btn: e.currentTarget }));
+    li.querySelector(".t-slow").addEventListener("click", (e) => window.oraleSay(es, { btn: e.currentTarget, slow: true }));
     li.querySelector(".t-big").addEventListener("click", () => window.oraleShow(es, en, from === "en" ? "you" : "they"));
     toEnd();
     if (!li.isConnected) return; // chat was cleared while this was on its way
     history.push({ from, text, out, at: Date.now() });
-    if (from === "en") window.oraleSpeak(es);
+    if (from === "en") window.oraleSay(es, { btn: li.querySelector(".t-say") });
   }
   $("talkClear").addEventListener("click", () => {
     if (rec) return;

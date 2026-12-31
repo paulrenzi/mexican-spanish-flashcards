@@ -22,9 +22,12 @@ def check(cond, msg):
 FAKE_ENGINE = """self.onmessage = ({ data }) => { const { id, op } = data;
   if (op === 'stt') { let p = 0; for (const x of data.audio) p = Math.max(p, Math.abs(x)); self.postMessage({ id, ok: `heard ${data.lang} ${(data.audio.length / 16000).toFixed(0)}s ${p > .01 ? 'sound' : 'silence'}` }); }
   else if (op === 'mt') self.postMessage(data.text.includes('BREAK') ? { id, error: 'boom' } : { id, ok: `[${data.from}${data.me || ''}] ${data.text}` });
+  else if (op === 'say') { const n = 22050, b = new DataView(new ArrayBuffer(44 + n * 2)), w = (at, t) => [...t].forEach((c, i) => b.setUint8(at + i, c.charCodeAt(0)));
+    w(0, 'RIFF'); b.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, n, true); b.setUint32(28, n * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, 'data'); b.setUint32(40, n * 2, true);
+    self.postMessage({ id, ok: b.buffer }); }
   else self.postMessage({ id, ok: null }); };"""
-FILL = """async (code) => { const { FILES } = await import('./offline/pack.js'), disk = await import('./offline/store.js');
-  for (const f of FILES) for (const sha of f.sha) await disk.put(sha, f.name === 'engine.js' ? new TextEncoder().encode(code).buffer : new ArrayBuffer(1)); }"""
+FILL = """async ([code, voice]) => { const { FILES } = await import('./offline/pack.js'), disk = await import('./offline/store.js');
+  for (const f of FILES) if (voice || !f.voice) for (const sha of f.sha) await disk.put(sha, f.name === 'engine.js' ? new TextEncoder().encode(code).buffer : new ArrayBuffer(1)); }"""
 
 try:
     with sync_playwright() as pw:
@@ -38,6 +41,7 @@ try:
                 if p.net["mode"] == "dead": return route.abort()
                 if p.net["mode"] == "hang": return None
                 if p.net["mode"] == "down": return route.fulfill(status=503, content_type="application/json", body='{"error":"origin_unreachable"}')
+                if route.request.url.endswith("/tts"): return route.fulfill(status=200, content_type="audio/mpeg", body=(ROOT / "tests" / "hola.mp3").read_bytes())
                 route.fulfill(status=200, content_type="application/json", body='{"text":"from the server"}')
             p.route(API + "**", api)
             p.goto(url); p.wait_for_function("window.oraleOffline && oraleOffline.status.state !== 'checking'")
@@ -62,7 +66,7 @@ try:
         c, p = page()
         check(p.inner_text("#packBar").split("\n")[0] == "Make Talk work without signal", "without the pack, Talk offers it")
         p.screenshot(path=str(OUT / "20-offline-offer.png"))
-        p.click("#packBar"); check(p.is_visible("#pack") and p.inner_text("#packGo") == "Download 480 MB", f"the sheet says the size ({p.inner_text('#packGo')})")
+        p.click("#packBar"); check(p.is_visible("#pack") and p.inner_text("#packGo") == "Download 545 MB", f"the sheet says the size ({p.inner_text('#packGo')})")
         p.wait_for_timeout(300); p.screenshot(path=str(OUT / "21-offline-sheet.png")); p.click("#packX")
         check(not p.is_visible("#pack"), "the sheet closes")
         p.net["mode"] = "dead"; c.set_offline(True)
@@ -75,7 +79,7 @@ try:
 
         # ---- pack on board ----
         c, p = page()
-        p.evaluate(FILL, FAKE_ENGINE); p.reload(); p.wait_for_function("window.oraleOffline?.ready()"); p.click(".mode[data-mode=talk]")
+        p.evaluate(FILL, [FAKE_ENGINE, True]); p.reload(); p.wait_for_function("window.oraleOffline?.ready()"); p.click(".mode[data-mode=talk]")
         check(p.inner_text("#packBar").strip() == "Ready to work without signal", "with the pack, Talk says it is ready")
         out, src, _ = say(p, "The pump is making a noise")
         check(out == "from the server" and src == "Translated by Claude", "with signal Claude still does it")
@@ -83,13 +87,15 @@ try:
         c.set_offline(True); p.click("[data-me=f]"); p.calls.clear()
         out, src, s = say(p, "The pump is making a noise")
         check(out == "[enf] The pump is making a noise" and src == "Offline, may be rough" and s < 2 and not p.calls, f"signal gone mid-conversation: done on the phone at once, and labelled ({out!r}, {src!r}, {s:.1f} s, calls {p.calls})")
+        p.wait_for_selector(".turn:last-child .t-say.playing", timeout=4000); check(not p.calls, f"and said out loud by the phone itself ({p.calls})")
+        p.wait_for_selector(".turn:last-child .t-say:not(.playing)", timeout=4000)
         check("No signal" in p.inner_text("#packBar"), "the bar says there is no signal")
         got = speak(p, "es")
         check("heard es" in got and "sound" in got and "[esf]" in got and not p.calls, f"speech with no signal goes mic -> phone -> translation ({got!r})")
         p.screenshot(path=str(OUT / "22-offline-talk.png"))
         out, _, _ = say(p, "BREAK it"); check("couldn't do that one" in out, "an offline failure says so")
         c.set_offline(False); p.wait_for_function("!document.querySelector('#packBar:not(.hidden)')")
-        out, src, _ = say(p, "Back again"); check(src == "Translated by Claude", "signal back: Claude again")
+        out, src, _ = say(p, "Back again"); check(src == "Translated by Claude", "signal back: Claude again"); p.wait_for_timeout(800)
 
         # The phone claims to be online, but nothing answers (Akumal Pueblo).
         p.net["mode"] = "hang"; p.calls.clear()
@@ -116,11 +122,28 @@ try:
         p.click("#packRemove"); p.wait_for_function("oraleOffline.status.state === 'none'"); check(True, "the pack can be removed")
         check(not p.errs, f"no JS errors {p.errs}"); p.unroute_all(behavior="ignoreErrors"); c.close()
 
+        # ---- a phone that got the pack before the voice existed ----
+        c, p = page()
+        p.evaluate(FILL, [FAKE_ENGINE, False])
+        p.evaluate("""async (code) => { const { FILES } = await import('./offline/pack.js'), d = await import('./offline/store.js'); await d.del(FILES.find(f => f.name === 'engine.js').sha[0]);
+          await d.put('old', new TextEncoder().encode(code).buffer); localStorage.setItem('orale:engine', 'old'); }""", FAKE_ENGINE)
+        slow = []; p.route("**/offline/engine.js", lambda r: slow.append(r))
+        p.reload(); p.wait_for_function("window.oraleOffline?.ready()"); p.click(".mode[data-mode=talk]"); c.set_offline(True)
+        out, src, _ = say(p, "The pump is making a noise"); check(out == "[en] The pump is making a noise" and not p.evaluate("oraleOffline.canSay()"), f"an older pack goes on translating while it updates ({out!r})")
+        c.set_offline(False); p.unroute("**/offline/engine.js"); p.reload(); p.wait_for_function("window.oraleOffline?.ready()"); p.click(".mode[data-mode=talk]")
+        p.wait_for_function("(async () => { const { FILES } = await import('./offline/pack.js'), d = await import('./offline/store.js'); return (await d.keys()).includes(FILES.find(f => f.name === 'engine.js').sha[0]); })()")
+        check("Hear it without signal" in p.inner_text("#packBar"), f"and offers the voice ({p.inner_text('#packBar')!r})"); p.screenshot(path=str(OUT / "25-voice-offer.png"))
+        p.click("#packBar"); check(p.inner_text("#packGo") == "Get the voice, 65 MB", f"65 MB, not the whole pack ({p.inner_text('#packGo')})"); p.wait_for_timeout(300); p.screenshot(path=str(OUT / "26-voice-sheet.png"))
+        held = []; p.route("**/huggingface.co/**", lambda r: held.append(r)); p.click("#packGo"); p.wait_for_function("oraleOffline.status.voice === 'loading' && oraleOffline.status.got > 1e6")
+        check(p.evaluate("oraleOffline.ready()") and p.inner_text("#packGo") == "Pause", "the translator stays on while the voice comes"); p.screenshot(path=str(OUT / "27-voice-loading.png"))
+        p.click("#packGo"); p.wait_for_function("oraleOffline.status.voice === 'none'"); check(p.evaluate("oraleOffline.ready()") and p.inner_text("#packGo") == "Carry on", "paused, nothing is lost")
+        check(not p.errs, f"no JS errors {p.errs}"); p.unroute_all(behavior="ignoreErrors"); c.close()
+
         # ---- half downloaded, dark, narrow ----
         c, p = page("dark", 360, 740)
         p.evaluate("async () => { const { FILES } = await import('./offline/pack.js'), d = await import('./offline/store.js'); for (const sha of FILES.find(f => f.name === 'canary/encoder.onnx').sha) await d.put(sha, new ArrayBuffer(1)); }")
         p.route("**/huggingface.co/**", lambda r: None); p.route("**/offline/*.wasm", lambda r: None); p.reload(); p.wait_for_function("window.oraleOffline?.status.state === 'partial'"); p.click(".mode[data-mode=talk]")
-        check("133 of 480 MB" in p.inner_text("#packBar"), f"a stopped download shows how far it got ({p.inner_text('#packBar')!r})")
+        check("133 of 545 MB" in p.inner_text("#packBar"), f"a stopped download shows how far it got ({p.inner_text('#packBar')!r})")
         p.click("#packBar"); p.click("#packGo"); p.wait_for_timeout(500)
         check(p.inner_text("#packGo") == "Pause", "Carry on turns into Pause"); p.screenshot(path=str(OUT / "24-offline-loading-dark.png"))
         p.click("#packGo"); p.wait_for_function("oraleOffline.status.state === 'partial'"); check(p.inner_text("#packGo") == "Carry on", "Pause pauses and keeps what it has")

@@ -1,6 +1,6 @@
-"""Things only an iPhone does, imitated: speech that is silently dropped, and the blur iOS lays over the top of a home screen app.
+"""Things only an iPhone does, imitated: sound that only a tap may start, and the blur iOS lays over the top of a home screen app.
 Usage: python tests/iphone_check.py [url]"""
-import sys, subprocess, time, pathlib
+import json, sys, subprocess, time, pathlib
 from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -15,51 +15,91 @@ def check(cond, msg):
     print(("PASS " if cond else "FAIL ") + msg)
     if not cond: fails.append(msg)
 
-# A phone voice with the iPhone's habits: deaf for 50 ms after cancel(), silent until a tap has made it speak once,
-# and (when told to) stuck on a line, or refusing the voice the page picked. __heard is what came out of the speaker.
+# Paul's phone: its built-in speech never makes a sound or an error, and an <audio> element plays only once a tap has played it.
+# __played is every real sound (not the silent clip) that started, with where the tap permission came from.
+TTS = "https://mx-voice.paulmichaelrenzi.workers.dev/**"
 PHONE = """Object.defineProperty(navigator, 'standalone', { value: true });
-  window.__heard = []; window.__stick = 0; window.__badVoice = false; window.__types = [];
+  window.__played = []; window.__types = []; window.__refuse = 0; window.__mute = 0; window.__phoneVoice = 0; window.__delay = 400;
+  { const f = window.fetch; window.fetch = (u, o) => (/tts$/.test(u) ? new Promise((ok) => setTimeout(ok, __delay)) : Promise.resolve()).then(() => f(u, o)); }
   Object.defineProperty(navigator, 'audioSession', { value: { set type(t) { __types.push(t); }, get type() { return __types.at(-1); } } });
-  (() => { let cur = null, deaf = 0, open = false; const mx = { lang: 'es-MX', name: 'Paulina', localService: true };
-    window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; this.volume = 1; } };
-    Object.defineProperty(window, 'speechSynthesis', { value: { get speaking() { return !!cur; }, pending: false, getVoices: () => [mx], addEventListener() {}, resume() {},
-      cancel() { cur = null; deaf = performance.now() + 50; },
-      speak(u) { if (performance.now() < deaf || cur) return; if (!open && !navigator.userActivation?.isActive && !window.event) return; open = true;
-        if (window.__stick-- > 0) { cur = u; return; } if (window.__badVoice && u.voice) return;
-        cur = u; setTimeout(() => { if (cur !== u) return; u.onstart?.(); if (u.volume) __heard.push(u.text); }, 20); setTimeout(() => { if (cur === u) { cur = null; u.onend?.(); } }, 400); } } }); })();"""
+  window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; } };
+  Object.defineProperty(window, 'speechSynthesis', { value: { speaking: false, pending: false, getVoices: () => [], addEventListener() {}, cancel() {}, resume() {}, speak() { __phoneVoice++; } } });
+  (() => { const ok = new WeakSet(), sizes = new Map(), make = URL.createObjectURL.bind(URL); URL.createObjectURL = (b) => { const u = make(b); sizes.set(u, b.size); return u; };
+    Object.defineProperty(HTMLMediaElement.prototype, 'src', { get() { return this.__src || ''; }, set(u) { this.__src = u; } }); // nothing is decoded here; render_check.py plays a real one
+    let tap = 0; addEventListener('pointerup', () => (tap = performance.now()), true); addEventListener('click', () => (tap = performance.now()), true);
+    HTMLMediaElement.prototype.play = function () {
+      if (performance.now() - tap < 900) ok.add(this);
+      if (!ok.has(this) || __refuse-- > 0) return Promise.reject(new DOMException('no tap', 'NotAllowedError'));
+      const src = this.src, el = this, real = sizes.get(src) !== 4454;
+      if (__mute > 0 && real) { __mute--; return Promise.resolve(); }
+      clearTimeout(el.__t); el.__on = src;
+      const from = performance.now();
+      Object.defineProperty(el, 'currentTime', { configurable: true, get: () => (el.__on ? (performance.now() - from) / 1000 : 0), set() {} });
+      if (real) __played.push({ size: sizes.get(src), rate: el.playbackRate });
+      setTimeout(() => el.__on === src && el.dispatchEvent(new Event('timeupdate')), 60);
+      el.__t = setTimeout(() => { if (el.__on === src) { el.__on = null; el.dispatchEvent(new Event('ended')); } }, real ? 1500 : 100);
+      return Promise.resolve(); };
+    HTMLMediaElement.prototype.pause = function () { clearTimeout(this.__t); this.__on = null; }; })();"""
 try:
     with sync_playwright() as pw:
         b = pw.webkit.launch()
-        def page(scheme="light"):
-            c = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, color_scheme=scheme)
+        def page(scheme="light", book=False):
+            c = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, color_scheme=scheme, service_workers="block")
             p = c.new_page(); p.errs = []; p.on("pageerror", lambda e: p.errs.append(str(e))); p.add_init_script(PHONE)
-            p.route("https://mx-voice.paulmichaelrenzi.workers.dev/**", lambda r: r.fulfill(status=200, content_type="application/json", body='{"text":"¿Esto es una toronja?"}'))
+            p.net = {"tts": 200, "asked": [], "log": []}
+            def api(r):
+                path, body = r.request.url.rsplit("/", 1)[1], r.request.post_data
+                if path == "tts":
+                    p.net["asked"].append(json.loads(body)["text"])
+                    return r.fulfill(status=200, content_type="audio/mpeg", body=b"x" * 9000) if p.net["tts"] == 200 else r.fulfill(status=502, content_type="application/json", body='{"error":"tts_failed"}')
+                if path == "played": p.net["log"].append(json.loads(body)); return r.fulfill(status=200, content_type="application/json", body="{}")
+                r.fulfill(status=200, content_type="application/json", body='{"text":"¿Esto es una toronja?"}')
+            p.route(TTS, api)
+            if not book: p.route("**/audio/**", lambda r: r.abort())
             p.goto(url); p.wait_for_selector(".topic"); return c, p
-        SAY = "¿Esto es una toronja?"
+        state = lambda p, sel: p.evaluate("(s) => { const b = document.querySelector(s); return b.classList.contains('busy') ? 'busy' : b.classList.contains('playing') ? 'playing' : ''; }", sel)
+        is_ = lambda p, sel, want, ms=6000: p.wait_for_function("([s, w]) => { const b = document.querySelector(s); return (b.classList.contains('busy') ? 'busy' : b.classList.contains('playing') ? 'playing' : '') === w; }", arg=[sel, want], timeout=ms)
+        look = lambda p, sel: p.evaluate("(s) => { const b = document.querySelector(s), a = getComputedStyle(b, '::after'); return [getComputedStyle(b).backgroundColor, a.animationName, a.content]; }", sel)
         c, p = page()
         p.click(".mode[data-mode=talk]")
-        p.fill("#talkText", "Is this a grapefruit?"); p.click("[data-type-from=en]"); p.wait_for_selector(".t-say"); p.wait_for_timeout(300)
-        check(p.evaluate("__heard") == [SAY], f"a translation is read out when it arrives ({p.evaluate('__heard')})")
-        def fresh(js=""): p.wait_for_timeout(600); p.evaluate("__heard.length = 0; " + js)
-        def heard(want=1, ms=6000):
-            try: p.wait_for_function(f"__heard.length >= {want}", timeout=ms)
-            except Exception: pass
-            p.wait_for_timeout(300); return p.evaluate("__heard")
-        fresh(); p.evaluate("document.querySelector('.t-say').click(); setTimeout(() => document.querySelector('.t-say').click(), 150)")
-        check(heard(2) == [SAY] * 2, "the speaker works while it is still talking")
-        fresh(); p.evaluate("document.querySelector('.t-slow').click(); document.querySelector('.t-say').click()")
-        check(heard() == [SAY], "two quick taps: the last one plays, once")
-        fresh("__stick = 1"); p.click(".t-say")
-        check(heard() == [SAY] and not p.is_visible("#toast"), "a stuck voice is restarted by itself")
-        fresh("__badVoice = true"); p.click(".t-say")
-        check(heard() == [SAY], "a voice that will not speak is swapped for the phone's own")
-        p.wait_for_timeout(300); p.evaluate("__stick = 9"); p.click(".t-say"); p.wait_for_selector("#toast:not(.hidden)", timeout=9000)
-        check("didn't start" in p.inner_text("#toast"), "if it still fails, the app says so"); p.screenshot(path=str(OUT / "31-iphone-toast.png"))
-        check(p.evaluate("__types.at(-1)") == "playback", "speech goes to the loudspeaker")
-        p.evaluate("__stick = 0; speechSynthesis.cancel()"); p.wait_for_timeout(100); n = p.evaluate("__heard.length")
-        p.evaluate("oraleSpeak('hola'); oraleHush()"); p.wait_for_timeout(1900)
-        check(p.evaluate("__heard.length") == n, "hushed before recording, it stays quiet")
+        p.fill("#talkText", "Is this a grapefruit?"); p.click("[data-type-from=en]"); p.wait_for_selector(".t-say")
+        is_(p, ".t-say", "playing"); check(p.evaluate("__played.length") == 1, "a translation is read out when it arrives, with its speaker lit up")
+        p.screenshot(path=str(OUT / "31-iphone-playing.png"))
+        is_(p, ".t-say", ""); p.wait_for_timeout(250); idle = look(p, ".t-say")
+        p.click(".t-say"); is_(p, ".t-say", "playing"); p.wait_for_timeout(250); lit = look(p, ".t-say")
+        check(p.evaluate("__played.length") == 2 and lit[0] != idle[0] and lit[1] == "bars" and idle[2] == "none", f"tapped, the speaker plays, changes colour and shows moving bars ({idle} -> {lit})")
+        check(len(p.net["asked"]) == 1, "the same line is fetched only once")
+        p.click(".t-say"); check(state(p, ".t-say") == "" and p.evaluate("__played.length") == 2, "tapped while playing, it stops")
+        p.click(".t-slow"); is_(p, ".t-slow", "playing"); check(abs(p.evaluate("__played.at(-1).rate") - .7) < .01, "Slow plays the same sound slower")
+        p.click(".t-say"); check(state(p, ".t-slow") == "" and state(p, ".t-say") == "playing", "a second button takes over from the first"); p.click(".t-say")
+        p.wait_for_timeout(1200); p.fill("#talkText", "Something new"); p.click("[data-type-from=en]"); p.evaluate("oraleHush()"); p.wait_for_timeout(1500)
+        n = p.evaluate("__played.length"); p.evaluate("__mute = 1"); p.click(".turn:last-child .t-say"); p.wait_for_timeout(3000)
+        check(p.evaluate("__played.length") == n + 1, "a sound that does not start is tried again by itself"); p.wait_for_timeout(1600)
+        p.evaluate("__mute = 9"); p.click(".turn:last-child .t-say"); p.wait_for_selector("#toast:not(.hidden)", timeout=9000)
+        check("didn't play" in p.inner_text("#toast") and state(p, ".turn:last-child .t-say") == "", "if it still fails, the app says so and the button goes back")
+        check([x["ok"] for x in p.net["log"]] == [True, False] and p.net["log"][1]["app"] == "app" and "text" not in p.net["log"][1], f"the first success and each failure are logged, without the words ({p.net['log'][-1:]})")
+        check(p.evaluate("__types.at(-1)") == "playback" and p.evaluate("__phoneVoice") == 0, "sound goes to the loudspeaker, and the phone's own voice is left alone")
         check(not p.errs, f"no JS errors {p.errs}"); c.close()
+
+        c, p = page(); p.evaluate("__delay = 1500")
+        for sel, name in (("[data-say]:not(.word)", "a phrase"), (".word", "a word")):
+            if not p.locator(sel).first.is_visible(): p.click("#toggleAll")
+            n = p.evaluate("__played.length"); p.locator(sel).first.click(); p.wait_for_timeout(150); s1, l1 = state(p, sel), look(p, sel)
+            if name == "a phrase": p.screenshot(path=str(OUT / "32-iphone-busy.png"))
+            is_(p, sel, "playing"); p.screenshot(path=str(OUT / f"32-iphone-playing-{name[2:]}.png"))
+            check(s1 == "busy" and l1[1] == "spin" and p.evaluate("__played.length") == n + 1, f"{name}: spins at once, then plays even when the sound takes 1.5 s to come"); is_(p, sel, "")
+        p.locator("[data-show]").first.click(); is_(p, "#showSay", "playing"); p.wait_for_timeout(300); p.screenshot(path=str(OUT / "33-iphone-show.png"))
+        is_(p, "#showSay", ""); p.click("#showSay"); is_(p, "#showSay", "playing"); check(p.is_visible("#show"), "shown big, it speaks, and its own speaker plays it again"); p.click(".show-hint")
+        check(not p.is_visible("#show"), "a tap anywhere else closes it")
+        p.click(".mode[data-mode=cards]"); p.click("#speakBtn"); is_(p, "#speakBtn", "playing"); check(True, "the Practice speaker plays"); p.wait_for_timeout(300); p.screenshot(path=str(OUT / "34-iphone-practice.png"))
+        p.net["tts"] = 502; p.click(".mode[data-mode=list]"); p.locator(".word").nth(1).click(); p.wait_for_selector("#toast:not(.hidden)", timeout=9000)
+        check("voice server" in p.inner_text("#toast"), f"a server problem is named ({p.inner_text('#toast')})"); check(not p.errs, f"no JS errors {p.errs}"); c.close()
+
+        c, p = page(book=True)
+        try: p.wait_for_function("window.oraleBook > 900", timeout=30000); got = p.evaluate("oraleBook")
+        except Exception: got = 0
+        check(got > 900, f"the phrasebook's recordings arrive by themselves ({got})")
+        p.route("**/*", lambda r: r.abort()); p.click("[data-say]:not(.word)"); is_(p, "[data-say]:not(.word)", "playing"); check(not p.net["asked"], "then phrases play with no signal and no server"); c.close()
 
         # The blur reached 84px down on the 844px iPhone (47 of status bar + 37). There is no status bar here, so set it.
         INSET = ".app { --top: 84px !important; }"

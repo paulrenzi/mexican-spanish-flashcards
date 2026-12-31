@@ -1,8 +1,8 @@
 // Network first so updates show up immediately; the saved copy when there is no signal, or too little of it.
 // The offline translator is not in here: offline.js keeps it in IndexedDB, so an update leaves it alone.
-const CACHE = "orale-v12", PATIENCE = 2500;
+const CACHE = "orale-v13", PATIENCE = 2500;
 let slowUntil = 0; // one file that never came is enough: do not wait again for each of the others
-const FILES = ["./", "index.html", "style.css", "app.js", "talk.js", "offline.js", "offline/pack.js", "offline/store.js", "phrases.js", "fonts/gabarito.woff2", "icon.svg", "manifest.webmanifest"];
+const FILES = ["./", "index.html", "style.css", "spell.js", "sound.js", "app.js", "talk.js", "offline.js", "offline/pack.js", "offline/store.js", "phrases.js", "fonts/gabarito.woff2", "icon.svg", "manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))));
@@ -17,9 +17,9 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET") return;
-  // The offline pack: offline.js stores it itself. Answer all the same: when a service worker lets big downloads pass
+  // The offline pack and the phrase recordings: offline.js and sound.js store them. Answer all the same: when a service worker lets big downloads pass
   // without answering, WebKit stalls them for 20 seconds at a time.
-  if (url.origin !== location.origin || /\/offline\/(?!pack\.js|store\.js)/.test(url.pathname)) return e.respondWith(fetch(e.request));
+  if (url.origin !== location.origin || /\/audio\/|\/offline\/(?!pack\.js|store\.js)/.test(url.pathname)) return e.respondWith(fetch(e.request));
   e.respondWith((async () => {
     const c = await caches.open(CACHE), kept = await c.match(e.request, { ignoreSearch: true });
     if (kept && (!navigator.onLine || Date.now() < slowUntil)) return kept;

@@ -145,7 +145,7 @@ try:
             tp = tc.new_page()
             terr = []
             tp.on("pageerror", lambda e: terr.append(str(e)))
-            seen = {"stt": [], "translate": []}
+            seen = {"stt": [], "translate": [], "tts": [], "played": []}
             stt_reply = {"body": ""}
             def on_stt(route):
                 body = route.request.post_data_buffer or b""
@@ -156,6 +156,12 @@ try:
                 route.fulfill(status=200, content_type="application/json", body='{"text": "¿Me puede hacer un descuento, por favor?", "ms": 2900}')
             tp.route("https://mx-voice.paulmichaelrenzi.workers.dev/stt*", on_stt)
             tp.route("https://mx-voice.paulmichaelrenzi.workers.dev/translate", on_translate)
+            def on_tts(route):
+                seen["tts"].append(route.request.post_data_json["text"]); route.fulfill(status=200, content_type="audio/mpeg", body=(ROOT / "tests" / "hola.mp3").read_bytes())
+            def on_played(route):
+                seen["played"].append(route.request.post_data_json); route.fulfill(status=200, content_type="application/json", body="{}")
+            tp.route("https://mx-voice.paulmichaelrenzi.workers.dev/tts", on_tts)
+            tp.route("https://mx-voice.paulmichaelrenzi.workers.dev/played", on_played)
             tp.goto(url + ("&" if "?" in url else "?") + "cb=" + str(time.time()))
             tp.wait_for_selector(".topic")
             tp.click(".mode[data-mode=talk]")
@@ -214,9 +220,13 @@ try:
                   "newest turn is at the bottom, translation big with what was said above it")
             docked = tp.evaluate("[...document.querySelectorAll('.mic')].map(m => m.offsetHeight)")
             check(max(docked) < 130, f"once there is a conversation the mics shrink under it ({docked})")
-            said = tp.evaluate("(() => { const u = []; speechSynthesis.speak = (x) => u.push([x.text, Math.round(x.rate * 100)]); window.__said = u; return u; })()")
+            tp.evaluate("(() => { const u = [], play = HTMLMediaElement.prototype.play; window.__said = u; HTMLMediaElement.prototype.play = function () { u.push(Math.round(this.playbackRate * 100)); return play.call(this); }; oraleHush(); })()")
             first.locator(".t-slow").click(); tp.wait_for_timeout(200); first.locator(".t-say").click(); tp.wait_for_timeout(200)
-            check(tp.evaluate("__said") == [["¿Me puede hacer un descuento, por favor?", 55], ["¿Me puede hacer un descuento, por favor?", 85]], "replay and slow replay both speak the Spanish")
+            check(tp.evaluate("__said") == [70, 100] and set(seen["tts"]) == {"¿Me puede hacer un descuento, por favor?"}, f"replay and slow replay both speak the Spanish ({tp.evaluate('__said')}, {seen['tts']})")
+            for _ in range(30):
+                if seen["played"]: break
+                tp.wait_for_timeout(100)
+            check(seen["played"] and seen["played"][0]["ok"] and len(seen["played"]) == 1, f"a real MP3 really played, start to finish, with no error ({seen['played']})")
             first.locator(".t-big").click()
             check(tp.is_visible("#show") and tp.inner_text("#showEs") == "¿Me puede hacer un descuento, por favor?", "a Talk line can be shown big")
             tp.screenshot(path=str(OUT / "13-talk-big.png"))

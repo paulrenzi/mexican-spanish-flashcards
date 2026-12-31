@@ -214,5 +214,42 @@ export const FILES = [
    "0b7a2c6429ca5c976f8fdb1109bcd8b7c30b5fc70896cf5fbb7cf5c39f0f89ab",
    "7c7b79286f8404d14f5fe8cf47a186f3ea3059abe0b13d0f7cd0873bb40deb32"
   ]
+ },
+ {
+  "name": "sounds.bin",
+  "url": "offline/sounds.bin",
+  "size": 1332028,
+  "part": 8388608,
+  "sha": [
+   "34df1ac98fae83a67ee727a264da2bce1eb654ac0e7685fc2266146ed3e0b6f8"
+  ],
+  "voice": true
+ },
+ {
+  "name": "voice-stub.bin",
+  "url": "offline/voice-stub.bin",
+  "size": 647230,
+  "part": 8388608,
+  "sha": [
+   "b4b99d973b75cd414eb97a416b5468314532c7aedcee4ff6e801d75c39aea912"
+  ],
+  "voice": true
+ },
+ {
+  "name": "voice.onnx",
+  "url": "https://huggingface.co/rhasspy/piper-voices/resolve/8d2c956a41f53fda9e69322732b123196795ab29/es/es_MX/claude/high/es_MX-claude-high.onnx",
+  "size": 63122309,
+  "part": 8388608,
+  "sha": [
+   "16851001bef608812d6c9e9bf56f1a3caa14573f2da59e029a44f4d249b1e807",
+   "242322f4922745adde85b9909b73a9f042ee9c0ebe6011a2d8094e753865775e",
+   "390e5fa5270f330c89902565b56ed7794a1554ef27967e3631d2075c96f7dea8",
+   "5d0d77d3a343342af0b80dd992c902dbe05a324c67bc57f7802a2280d2fdf179",
+   "ec4f123a6564e94328339af78fe5c13f87e2d66ff5cb19f1a9d9b66d6168595b",
+   "d14029767ce2f7005c29feabb7424ffd6245f0a68d0c65c675ee9c6bfaf49283",
+   "a130d58dc55629ae2f0b538bd717e60c9fbce42b21f45e4d66cb9b03aef2c9a1",
+   "5b213fe1d813452bd09b2a9008daf84c5bc59cb7fd787035a543f0240894955d"
+  ],
+  "voice": true
  }
 ];

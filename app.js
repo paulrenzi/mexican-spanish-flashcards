@@ -19,80 +19,7 @@
   const inCat = (p) => p.cat === state.cat;
   const fold = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
-  // ---------- Speech ----------
-  let voice = null;
-  function pickVoice() {
-    if (!("speechSynthesis" in window)) return;
-    let vs = speechSynthesis.getVoices().filter((v) => v.lang && v.lang.toLowerCase().startsWith("es"));
-    if (!navigator.onLine && vs.some((v) => v.localService)) vs = vs.filter((v) => v.localService); // some Android voices need the internet
-    voice =
-      vs.find((v) => /es[-_]mx/i.test(v.lang)) ||
-      vs.find((v) => /es[-_]us/i.test(v.lang)) ||
-      vs.find((v) => /es[-_]419/i.test(v.lang)) ||
-      vs[0] || null;
-  }
-  if ("speechSynthesis" in window) {
-    pickVoice();
-    speechSynthesis.addEventListener?.("voiceschanged", pickVoice);
-    addEventListener("online", pickVoice);
-    addEventListener("offline", pickVoice);
-  }
-  // An iPhone drops speech without a word in several ways: speak() right on the heels of cancel(), speech that no tap ever
-  // unlocked, a queue stuck behind a line that never ended, and a sound session still set up for the microphone.
-  let saying = null, watch = 0, deafUntil = 0; // saying: also keeps the utterance from being garbage-collected mid-sentence
-  function hush(always) {
-    clearTimeout(watch);
-    saying = null;
-    if (!("speechSynthesis" in window) || !(always === true || speechSynthesis.speaking || speechSynthesis.pending)) return;
-    speechSynthesis.cancel();
-    deafUntil = Date.now() + 100;
-  }
-  // "playback" is the loudspeaker, silent switch or not. Talk sets it to "auto" before it opens the microphone.
-  function session(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {} }
-  function speak(text, rate = 0.85, retry = false) {
-    if (!("speechSynthesis" in window)) return toast("This browser can't speak.");
-    hush(retry);
-    $("toast").classList.add("hidden");
-    const u = saying = new SpeechSynthesisUtterance(text.replace(/…/g, " ").replace(/\s\/\s/g, ", "));
-    u.lang = voice ? voice.lang : "es-MX";
-    if (voice && !retry) u.voice = voice; // the second try lets the phone pick
-    u.rate = rate;
-    let heard = false;
-    u.onstart = u.onboundary = u.onend = () => { heard = true; };
-    u.onerror = (e) => { if (!/cancel|interrupt/.test(e.error)) u.why = e.error; };
-    const go = () => {
-      if (saying !== u) return;
-      session("playback");
-      speechSynthesis.resume();
-      speechSynthesis.speak(u);
-      watch = setTimeout(() => {
-        if (saying !== u || heard) return;
-        if (!retry) return speak(text, rate, true);
-        toast(`The phone's voice didn't start${u.why ? ` (${u.why})` : ""}. Tap the speaker again, or close Órale and open it.`);
-      }, 1500);
-    };
-    const wait = deafUntil - Date.now();
-    if (wait > 0) setTimeout(go, wait); else go();
-  }
-  let toastOff = 0;
-  function toast(msg) {
-    $("toast").textContent = msg;
-    $("toast").classList.remove("hidden");
-    clearTimeout(toastOff);
-    toastOff = setTimeout(() => $("toast").classList.add("hidden"), 7000);
-  }
-  // The first tap unlocks speech, so that a translation can be read out when it arrives. Not a microphone tap: see WebKit bug 218815.
-  document.addEventListener("click", function unlock(e) {
-    if (e.target.closest?.(".mic")) return;
-    document.removeEventListener("click", unlock, true);
-    if (!("speechSynthesis" in window)) return;
-    const u = new SpeechSynthesisUtterance(".");
-    u.volume = 0;
-    speechSynthesis.speak(u);
-  }, true);
-  window.oraleSpeak = speak;
-  window.oraleHush = hush;
-  window.oraleSession = session;
+  const speak = window.oraleSay; // sound.js
 
   // ---------- Categories ----------
   const count = (id) => PHRASES.filter((p) => p.cat === id).length;
@@ -196,7 +123,8 @@
 
   $("gotBtn").addEventListener("click", gotIt);
   $("againBtn").addEventListener("click", again);
-  $("speakBtn").addEventListener("click", () => { const p = current(); if (p) speak(p.es); });
+  const speakCard = () => { const p = current(); if (p) speak(p.es, { btn: $("speakBtn") }); };
+  $("speakBtn").addEventListener("click", speakCard);
   $("shuffleBtn").addEventListener("click", () => buildDeck(true));
   $("dirBtn").addEventListener("click", () => {
     state.dir = state.dir === "en" ? "es" : "en";
@@ -249,7 +177,7 @@
     if (e.key === " " || e.key === "Enter") { e.preventDefault(); flip(); }
     else if (e.key === "ArrowRight") gotIt();
     else if (e.key === "ArrowLeft") again();
-    else if (e.key.toLowerCase() === "s") { const p = current(); if (p) speak(p.es); }
+    else if (e.key.toLowerCase() === "s") speakCard();
   });
 
   // ---------- Phrases view: topic keywords that expand into phrases ----------
@@ -323,12 +251,12 @@
   $("search").addEventListener("input", renderList);
   $("listView").addEventListener("click", (e) => {
     const s = e.target.closest("[data-say]");
-    if (s) speak(PHRASES[+s.dataset.say].es);
+    if (s) speak(PHRASES[+s.dataset.say].es, { btn: s });
     const b = e.target.closest("[data-show]");
     if (b) {
       const p = PHRASES[+b.dataset.show];
       show(p.es, p.en);
-      speak(p.es);
+      speak(p.es, { btn: $("showSay") });
     }
   });
   // who = "you" or "they" from Talk; without it the overlay takes the situation's colour
@@ -340,7 +268,7 @@
   }
   window.oraleShow = show;
   const hideShow = () => $("show").classList.add("hidden");
-  $("show").addEventListener("click", hideShow);
+  $("show").addEventListener("click", (e) => (e.target.closest("#showSay") ? speak($("showEs").textContent, { btn: $("showSay") }) : hideShow()));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideShow(); });
 
   // ---------- Mode switch ----------

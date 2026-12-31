@@ -8,7 +8,9 @@ const ALL = FILES.flatMap((f) => f.sha.map((sha, i) => ({ f, i, sha, size: Math.
 const store = { get: (k) => { try { return localStorage.getItem("orale:" + k); } catch { return null; } },
   set: (k, v) => { try { v == null ? localStorage.removeItem("orale:" + k) : localStorage.setItem("orale:" + k, v); } catch {} } };
 
-const S = { state: "checking", got: 0, total: TOTAL, error: "", speech: true };
+const size = (parts) => parts.reduce((s, p) => s + p.size, 0), VOICE = size(ALL.filter((p) => p.f.voice));
+// state is the translator's. The voice came later, so it has its own: a pack without it still works, silently.
+const S = { state: "checking", voice: "none", got: 0, total: TOTAL, voiceSize: VOICE, error: "", speech: true };
 const listeners = new Set();
 const tell = () => listeners.forEach((fn) => fn(S));
 
@@ -16,14 +18,21 @@ async function missing() {
   const have = new Set(await disk.keys());
   return ALL.filter((p) => !have.has(p.sha));
 }
+let sayable = false; // the voice needs the engine that came with it
+async function count() {
+  const m = await missing(), core = m.filter((p) => !p.f.voice), left = size(core), voice = size(m) - left;
+  S.state = !left ? "ready" : TOTAL - left - voice ? "partial" : "none";
+  // An app update can change the engine and leave the models alone: keep using the old one while the new one is fetched.
+  if (left && core.every((p) => p.f.name === "engine.js") && (await oldEngine())) S.state = "ready";
+  S.voice = voice ? "none" : "ready";
+  sayable = !voice && !left;
+  [S.got, S.total] = S.state === "ready" ? [VOICE - voice, VOICE] : [TOTAL - left - voice, TOTAL];
+  return left;
+}
 async function check() {
   try {
-    const m = await missing(), left = m.reduce((s, p) => s + p.size, 0);
-    S.got = TOTAL - left;
-    S.state = !left ? "ready" : S.got ? "partial" : "none";
-    // An app update can change the engine and leave the models alone: keep using the old one while the new one is fetched.
-    if (left && m.every((p) => p.f.name === "engine.js") && (await oldEngine())) S.state = "ready";
-    if (S.got && left && left < 25e6 && navigator.onLine) { tell(); return download(); }
+    const left = await count();
+    if (S.got && left && left < 25e6 && navigator.onLine) { tell(); return download(false); }
   } catch { S.state = "unsupported"; }
   tell();
 }
@@ -42,11 +51,11 @@ async function fetchPart(p, signal) {
 }
 
 let job = null;
-async function download() {
+async function download(voice = true) { // voice = false: only what the translator itself is missing
   if (job) return;
   job = new AbortController();
-  const quiet = S.state === "ready";
-  if (!quiet) S.state = "loading";
+  const quiet = S.state === "ready" && !voice;
+  if (S.state !== "ready") S.state = "loading"; else if (voice) S.voice = "loading";
   S.error = "";
   tell();
   navigator.storage?.persist?.().catch(() => {});
@@ -55,7 +64,7 @@ async function download() {
   const again = () => document.visibilityState === "visible" && awake();
   if (!quiet) { awake(); document.addEventListener("visibilitychange", again); }
   try {
-    const todo = await missing(), { signal } = job;
+    const todo = (await missing()).filter((p) => voice || !p.f.voice), { signal } = job, engineToo = todo.some((p) => p.f.name === "engine.js");
     const next = async () => {
       for (let p; (p = todo.shift());) {
         for (let tries = 0; ; tries++) {
@@ -65,21 +74,21 @@ async function download() {
             await new Promise((ok) => setTimeout(ok, 1500 * (tries + 1)));
           }
         }
-        S.got += p.size;
+        if (!quiet) S.got += p.size;
         tell();
       }
     };
     await Promise.all([next(), next(), next()]);
-    if (!(await missing()).length) {
-      S.state = "ready";
+    if (!(await count())) {
+      if (engineToo && !waiting.size) stopEngine(); // the next line starts the new one
       const keep = new Set(ALL.map((p) => p.sha));
       for (const k of await disk.keys()) if (!keep.has(k)) await disk.del(k);
     }
   } catch (e) {
     S.error = job.signal.aborted ? "" : e.name === "QuotaExceededError" ? "This phone is out of space. Free up about half a gigabyte and try again."
       : "The download stopped. What you have is saved; tap to carry on.";
-    S.state = S.got ? "partial" : "none";
     job.abort();
+    await count().catch(() => {});
   }
   document.removeEventListener("visibilitychange", again);
   lock?.release?.().catch(() => {});
@@ -200,11 +209,13 @@ window.oraleOffline = {
   get status() { return S; },
   ready: () => S.state === "ready",
   canHear: () => S.state === "ready" && S.speech,
+  canSay: () => S.state === "ready" && sayable,
   onchange(fn) { listeners.add(fn); fn(S); },
   download, pause, remove, capture, retrySpeech,
-  warm: async (froms) => { for (const w of [...(S.speech ? ["stt"] : []), ...froms].slice(0, tight ? 1 : 9)) await use(w).catch(() => {}); },
+  warm: async (froms) => { for (const w of [...(S.speech ? ["stt"] : []), ...froms, ...(sayable ? ["voice"] : [])].slice(0, tight ? 1 : 9)) await use(w).catch(() => {}); },
   stt: (audio, lang) => use("stt", { op: "stt", audio, lang }, [audio.buffer]),
   mt: (text, from, me) => use(from, { op: "mt", text, from, me }),
+  say: (text) => use("voice", { op: "say", text }),
 };
 dispatchEvent(new Event("orale:pack"));
 check();

@@ -227,7 +227,7 @@ body[data-mode="talk"] .wall { display: none; }
 .item.hear .btns button { color: var(--hear); }
 .item .btns button:active { background: var(--wall-soft); }
 .item .btns svg { width: 23px; height: 23px; }
-[data-say] svg path:first-child, .speak svg path:first-child, .t-acts svg.spk path:first-child { fill: currentColor; }
+[data-say] svg path:first-child, .speak svg path:first-child, .show-say svg path:first-child, .t-acts svg.spk path:first-child { fill: currentColor; }
 .empty { text-align: center; color: var(--muted); padding: 40px var(--pad); }
 
 .words { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; padding: 8px var(--pad) 20px; }
@@ -248,6 +248,10 @@ body[data-mode="talk"] .wall { display: none; }
 .face, .done { position: absolute; inset: 0; border-radius: 16px; padding: 28px 24px; display: flex; flex-direction: column; justify-content: center; }
 .face { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 .face.front { position: absolute; }
+/* The side facing away is hidden outright halfway through the turn: some WebKit builds draw it, mirrored, all the same. */
+.face { transition: visibility 0s .16s; }
+.card.no-anim .face { transition: none; }
+.card:not(.flipped) .back, .card.flipped .front { visibility: hidden; }
 .back { transform: rotateY(180deg); background: var(--surface); overflow: auto; }
 .prompt { font-size: clamp(2rem, 9.5vw, 2.7rem); font-weight: 800; line-height: 1.08; letter-spacing: -.02em; margin: 0; text-wrap: balance; }
 .hint { position: absolute; left: 24px; bottom: 20px; font-size: .95rem; }
@@ -270,6 +274,30 @@ body[data-mode="talk"] .wall { display: none; }
 .btn.primary { padding: 0 22px; }
 .tools { display: flex; justify-content: center; gap: 24px; margin-top: 4px; }
 
+/* ---------- Every speaker button: it fills in the moment it is touched, spins while the sound is fetched, and shows
+   moving bars while it plays. sound.js sets .busy and .playing. ---------- */
+[data-say], .btn.speak, .show-say, .t-say, .t-slow { --on: var(--wall-ink); --on-ink: var(--surface); position: relative; transition: transform .12s, background-color .12s; }
+.hear [data-say] { --on: var(--hear); }
+.t-say, .t-slow { --on: var(--c); }
+.show-say { --on: #fff; --on-ink: var(--wall); }
+[data-say]:active, .btn.speak:active, .show-say:active, .t-say:active, .t-slow:active { transform: scale(.9); opacity: 1; }
+.word[data-say]:active { transform: scale(.97); }
+:is([data-say], .btn.speak, .show-say, .t-say, .t-slow):is(:active, .busy, .playing) { background: var(--on) !important; color: var(--on-ink) !important; }
+:is(.busy, .playing) .w-en { color: inherit; }
+:is([data-say], .btn.speak, .show-say, .t-say):is(.busy, .playing) svg { visibility: hidden; }
+.t-slow:is(.busy, .playing) { color: transparent !important; }
+:is([data-say], .btn.speak, .show-say, .t-say, .t-slow):is(.busy, .playing)::after { content: ""; position: absolute; inset: 0; margin: auto; width: 22px; height: 22px; }
+.words .word[data-say]:is(.busy, .playing)::after { inset: 0 10px 0 auto; }
+.busy::after { border: 3px solid var(--on-ink); border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
+.playing::after { --bar: linear-gradient(var(--on-ink) 0 0) no-repeat; background: var(--bar), var(--bar), var(--bar), var(--bar); background-size: 4px 40%; background-position: 0 50%, 6px 50%, 12px 50%, 18px 50%; animation: bars .9s ease-in-out infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+@keyframes bars {
+  0%, 100% { background-size: 4px 30%, 4px 85%, 4px 45%, 4px 70%; }
+  25% { background-size: 4px 80%, 4px 40%, 4px 100%, 4px 35%; }
+  50% { background-size: 4px 50%, 4px 100%, 4px 35%, 4px 90%; }
+  75% { background-size: 4px 100%, 4px 55%, 4px 75%, 4px 45%; }
+}
+
 /* ---------- Show it big: hand the phone over ---------- */
 .show { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; justify-content: safe center; overflow-y: auto; padding: calc(var(--top) + 28px) 24px calc(env(safe-area-inset-bottom) + 72px); animation: fade .16s ease-out; }
 .show::after { position: fixed; }
@@ -277,6 +305,8 @@ body[data-mode="talk"] .wall { display: none; }
 .show-es { font-size: clamp(2.6rem, 13.5vw, 5rem); font-weight: 800; line-height: 1.02; letter-spacing: -.025em; margin: 0; overflow-wrap: break-word; }
 .show.long .show-es { font-size: clamp(1.9rem, 8.6vw, 3rem); line-height: 1.12; letter-spacing: -.015em; }
 .show-en { font-size: 1.2rem; margin: 20px 0 0; }
+.show-say { width: 72px; height: 72px; margin: 28px 0 0; flex: none; border-radius: 50%; display: grid; place-items: center; background: rgb(255 255 255 / .18); color: #fff; }
+.show-say svg { width: 32px; height: 32px; }
 .show-hint { position: fixed; left: 24px; bottom: calc(24px + env(safe-area-inset-bottom)); margin: 0; font-size: .95rem; }
 .show.you { --wall: var(--you); }
 .show.they { --wall: var(--they); }

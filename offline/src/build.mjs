@@ -9,6 +9,7 @@ import { stub } from "./stub.mjs";
 const PART = 8 * 1024 * 1024, HF = "https://huggingface.co/";
 const CANARY = "istupakov/canary-180m-flash-onnx/resolve/ff367fd5fdee8c217714dbbdae89122874aab97a/";
 const MT = [["opus-mt-en-es", "4b002a4c7edd54a7ced58877258b87f7efd3f892"], ["opus-mt-es-en", "eadfd7c658a9d8929ac3b8e996b68a68e2c7d480"]];
+const VOICE = "rhasspy/piper-voices/resolve/8d2c956a41f53fda9e69322732b123196795ab29/es/es_MX/claude/high/es_MX-claude-high.onnx";
 const remote = [
   ["canary/encoder.onnx", CANARY + "encoder-model.int8.onnx"],
   ["canary/decoder.onnx", CANARY + "decoder-model.int8.onnx"],
@@ -19,8 +20,7 @@ const remote = [
 const entry = (name, url, data) => ({ name, url, size: data.length, part: PART,
   sha: Array.from({ length: Math.ceil(data.length / PART) }, (_, i) => createHash("sha256").update(data.subarray(i * PART, (i + 1) * PART)).digest("hex")) });
 
-const files = [], stubs = [];
-for (const [name, path] of remote) {
+async function fetched(name, path) {
   const local = "models/" + name;
   if (!existsSync(local)) {
     const r = await fetch(HF + path);
@@ -28,7 +28,11 @@ for (const [name, path] of remote) {
     mkdirSync(dirname(local), { recursive: true });
     writeFileSync(local, Buffer.from(await r.arrayBuffer()));
   }
-  const data = readFileSync(local);
+  return readFileSync(local);
+}
+const files = [], stubs = [];
+for (const [name, path] of remote) {
+  const data = await fetched(name, path);
   files.push(entry(name, HF + path, data));
   if (name.endsWith(".onnx")) {
     const s = stub(data), note = "x".repeat(stubs.length + 1); // engine.js tells stubs apart by size, so pad the model's doc_string
@@ -38,6 +42,27 @@ for (const [name, path] of remote) {
   }
 }
 copyFileSync("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm", "../ort.wasm");
+// The voice's spelling-to-sound step: github.com/diffusionstudio/piper-wasm, cut down to Spanish (18 MB of language data -> 0.7).
+const PW = "node_modules/@diffusionstudio/piper-wasm/build/piper_phonemize";
+{
+  const js = readFileSync(PW + ".js", "utf8"), listed = js.match(/loadPackage\((\{"files":.*?\})\)/s)[1], all = readFileSync(PW + ".data");
+  const keep = [], files = [];
+  let at = 0;
+  for (const f of JSON.parse(listed).files.filter((x) => /\/(phontab|phonindex|phondata|intonations|es_dict)$|\/roa\/es(-419)?$/.test(x.filename))) {
+    keep.push(all.subarray(f.start, f.end));
+    files.push({ filename: f.filename, start: at, end: (at += f.end - f.start) });
+  }
+  if (files.length !== 7) throw new Error("piper-wasm's Spanish files have moved");
+  writeFileSync("piper.gen.cjs", js.replace(listed, JSON.stringify({ files, remote_package_size: at })));
+  writeFileSync("../sounds.bin", Buffer.concat([readFileSync(PW + ".wasm"), ...keep]));
+  const { espeak, phoneme_id_map } = JSON.parse(await fetched("voice/config.json", VOICE + ".json"));
+  writeFileSync("piper.gen.json", JSON.stringify({ wasm: statSync(PW + ".wasm").size, config: { espeak, phoneme_id_map } }));
+}
+// The voice came after the rest, so it is marked: a phone that has the pack without it still works, and is offered the voice.
+const voice = await fetched("voice/voice.onnx", VOICE);
+writeFileSync("../voice-stub.bin", stub(voice).data);
+files.push(...[entry("sounds.bin", "offline/sounds.bin", readFileSync("../sounds.bin")), entry("voice-stub.bin", "offline/voice-stub.bin", readFileSync("../voice-stub.bin")),
+  entry("voice.onnx", HF + VOICE, voice)].map((f) => ({ ...f, voice: true })));
 // One file for all six stubs: name, where it starts, how long it is.
 let at = 0;
 const index = Object.fromEntries(stubs.map(([name, { data }]) => { const r = [name, [at, data.length]]; at += data.length; return r; }));

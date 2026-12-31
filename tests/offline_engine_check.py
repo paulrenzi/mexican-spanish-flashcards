@@ -1,6 +1,6 @@
 """The real offline models, with the network cut. Usage: python tests/offline_engine_check.py [webkit|chromium] [url]
 WebKit is the iPhone's engine. The first run downloads the 480 MB pack into tests/.pack-<browser>; later runs reuse it."""
-import sys, time, threading, http.server, functools, base64, wave, pathlib
+import difflib, re, sys, time, unicodedata, threading, http.server, functools, base64, wave, pathlib
 from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -35,6 +35,8 @@ MT = [ # line, from, I am, what must and must not be in the answer
     ("Where can I park the car? I need an hour.", "en", "", ["estacionar", "carro", "hora"], ["aparcar", "coche"]),
 ]
 CLIPS = {"h42": "scorpion in the shower", "h44": "cards or only cash", "h37": "breathe but her chest hurts", "h39": "I didn't order this"}
+SAY = ["¿Me puede hacer un descuento, por favor?", "Hay un alacrán en la regadera.", "Son $1,250 pesos.", "Buenos días. ¿Dónde está el baño?", "La bomba hace mucho ruido y no sale agua caliente."]
+plain = lambda s: re.sub(r"[^a-z]", "", "".join(c for c in unicodedata.normalize("NFD", s.lower()) if not unicodedata.combining(c)))
 CALL = """async ([k, a, l, me]) => { const t = performance.now(); let r; try { r = k === 'mt' ? await oraleOffline.mt(a, l, me)
   : await oraleOffline.stt(new Float32Array(new Int16Array(Uint8Array.from(atob(a), c => c.charCodeAt(0)).buffer)).map(x => x / 32768), l); } catch (e) { r = 'ERROR ' + e.message; } return [Math.round(performance.now() - t), r]; }"""
 
@@ -48,7 +50,10 @@ with sync_playwright() as pw:
     if not p.evaluate("oraleOffline.ready()"):
         print("downloading the pack...", flush=True); t = time.time(); p.evaluate("void oraleOffline.download()"); p.wait_for_function("oraleOffline.status.state !== 'loading'", timeout=300000)
         print(f"  took {time.time() - t:.0f} s", flush=True)
-    p.wait_for_function("oraleOffline.status.got === oraleOffline.status.total", timeout=60000) # a changed engine is fetched in the background
+    if not p.evaluate("oraleOffline.canSay()"): # a pack from before the voice, or a changed engine
+        print(f"adding the voice... {p.evaluate('oraleOffline.status')}", flush=True); p.wait_for_function("oraleOffline.status.state === 'ready'"); p.wait_for_timeout(3000)
+        p.evaluate("void oraleOffline.download()"); p.wait_for_function("oraleOffline.status.voice !== 'loading'", timeout=200000)
+    check(p.evaluate("oraleOffline.canSay()"), "the voice is here")
     check(p.evaluate("oraleOffline.ready()"), f"the pack is here {p.evaluate('oraleOffline.status')}")
     if B == "chromium": # the service worker: the app itself has to open without signal
         p.evaluate("""async () => { const r = await navigator.serviceWorker.register('sw.js'); await r.update(); const w = r.installing || r.waiting || r.active;
@@ -70,6 +75,12 @@ with sync_playwright() as pw:
         w = wave.open(str(ROOT / "tests" / "clips" / f"{name}.wav"))
         ms, got = p.evaluate(CALL, ["stt", base64.b64encode(w.readframes(w.getnframes())).decode(), "en"])
         check(want.lower() in got.lower(), f"heard: {got}  [{w.getnframes() / 16000:.1f} s of sound in {ms} ms]")
+    for text in SAY: # the offline ear checks the offline mouth
+        ms, sec, got = p.evaluate("""async (t) => { const t0 = performance.now(), w = await oraleOffline.say(oraleSpell(t)), ms = performance.now() - t0, x = new Int16Array(w, 44), n = Math.floor(x.length * 16000 / 22050), a = new Float32Array(n);
+          for (let i = 0; i < n; i++) { const at = i * 22050 / 16000, j = Math.floor(at); a[i] = ((x[j] || 0) * (1 - at + j) + (x[j + 1] || 0) * (at - j)) / 32768; }
+          return [Math.round(ms), x.length / 22050, await oraleOffline.stt(a, 'es')]; }""", text)
+        want, have = plain(p.evaluate("(t) => oraleSpell(t)", text)), plain(got)
+        check(difflib.SequenceMatcher(None, want, have).ratio() > .85, f"said {text!r}, heard {got!r}  [{sec:.1f} s of sound in {ms} ms]")
     if reqs is not None: check(not reqs, f"nothing asked for the network {reqs[:3]}")
     b.close()
 print("\nALL PASS" if not fails else f"\n{len(fails)} FAILED")

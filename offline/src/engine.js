@@ -1,9 +1,11 @@
-// The offline half of Talk, in a Web Worker: NVIDIA Canary 180M Flash (speech to text, Spanish and English) and
-// opus-mt (translation). Everything comes from the pack that offline.js stored; nothing here touches the network.
+// The offline half of Talk, in a Web Worker: NVIDIA Canary 180M Flash (speech to text, Spanish and English), opus-mt
+// (translation) and a Piper voice (Spanish out loud). Everything comes from the pack that offline.js stored; nothing here touches the network.
 // Built into ../engine.js by build.mjs, because the page itself has no build step.
 import * as ort from "onnxruntime-web/wasm";
 import { env, pipeline } from "@huggingface/transformers";
 import { FILES, STUBS } from "./pack.js";
+import createPiper from "./piper.gen.cjs"; // written by build.mjs, like the next one
+import PIPER from "./piper.gen.json";
 import { get } from "../store.js";
 import { afterEnglish, afterSpanish, beforeEnglish, beforeSpanish, sentences } from "./mexican.js";
 
@@ -106,10 +108,45 @@ async function translate(text, from, me) {
   return out.join(" ");
 }
 
+// ---------- Spanish out loud: spelling -> sounds (espeak-ng, by way of piper-wasm) -> voice. Same voice and settings as the server's ----------
+const RATE = 22050;
+let voice = null;
+const loadVoice = () => (voice ??= (async () => {
+  await start();
+  const sounds = await bytes("sounds.bin"), data = await bytes("voice.onnx");
+  const run = await create(await bytes("voice-stub.bin"), { ...SESSION, externalData: [{ path: "w", data }] });
+  drop(data.buffer);
+  return { run, wasm: sounds.slice(0, PIPER.wasm), spanish: sounds.slice(PIPER.wasm) };
+})());
+async function soundIds(v, text) { // piper-wasm forgets where its data is after one line, so each line gets a fresh one (3 ms)
+  let out = "";
+  const m = await createPiper({ wasmBinary: v.wasm, getPreloadedPackage: () => v.spanish.slice().buffer, locateFile: (f) => f, print: (l) => (out += l), printErr: () => {} });
+  m.FS.writeFile("/voice.json", JSON.stringify(PIPER.config));
+  m.callMain(["-l", PIPER.config.espeak.voice, "-c", "/voice.json", "--input", JSON.stringify([{ text }]), "--espeak_data", "/espeak-ng-data"]);
+  return JSON.parse(out).phoneme_ids;
+}
+async function say(text) {
+  const v = await loadVoice(), parts = [new Float32Array(RATE * 0.12)];
+  for (const s of text.split(/(?<=[.?!])\s+/).filter((x) => /[\p{L}\d]/u.test(x))) {
+    const ids = await soundIds(v, s);
+    const { output } = await v.run.run({ input: i64(ids, [1, ids.length]), input_lengths: i64([ids.length], [1]), scales: new ort.Tensor("float32", [0.667, 1.1, 0.8], [3]) });
+    const top = output.data.reduce((a, x) => Math.max(a, Math.abs(x)), 1e-6);
+    parts.push(output.data.map((x) => (x / top) * 0.95), new Float32Array(RATE * 0.18));
+  }
+  const n = parts.reduce((a, p) => a + p.length, 0), b = new DataView(new ArrayBuffer(44 + n * 2)), word = (at, t) => [...t].forEach((c, i) => b.setUint8(at + i, c.charCodeAt(0)));
+  word(0, "RIFF"); b.setUint32(4, 36 + n * 2, true); word(8, "WAVEfmt "); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, RATE, true); b.setUint32(28, RATE * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); word(36, "data"); b.setUint32(40, n * 2, true);
+  let at = 44;
+  for (const p of parts) for (const x of p) { b.setInt16(at, x * 32767, true); at += 2; }
+  return b.buffer;
+}
+
+const LOAD = { stt: loadStt, voice: loadVoice };
 const OPS = {
-  load: async ({ what }) => { for (const w of what) await (w === "stt" ? loadStt() : loadMt(w)); },
+  load: async ({ what }) => { for (const w of what) await (LOAD[w] ? LOAD[w]() : loadMt(w)); },
   stt: ({ audio, lang }) => transcribe(audio, lang),
   mt: ({ text, from, me }) => translate(text, from, me),
+  say: ({ text }) => say(text),
 };
 let queue = Promise.resolve();
 self.onmessage = ({ data }) => {
