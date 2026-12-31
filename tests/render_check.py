@@ -227,6 +227,12 @@ try:
                 if seen["played"]: break
                 tp.wait_for_timeout(100)
             check(seen["played"] and seen["played"][0]["ok"] and len(seen["played"]) == 1, f"a real MP3 really played, start to finish, with no error ({seen['played']})")
+            tp.wait_for_function("!document.querySelector('.playing')")
+            tp.evaluate("(() => { window.__play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('x', 'NotSupportedError')); const n = AudioBufferSourceNode.prototype, s = n.start; window.__second = 0; n.start = function () { __second = this.buffer.duration; return s.call(this); }; })()")
+            first.locator(".t-say").click(); tp.wait_for_timeout(900)
+            check(tp.evaluate("__second") > 2 and first.locator(".t-say.playing").count() == 1 and not tp.is_visible("#toast"), f"an audio element that refuses the sound: it plays another way ({tp.evaluate('__second'):.1f} s)")
+            tp.wait_for_function("!document.querySelector('.playing')", timeout=5000); check(True, "and the button goes back when it ends")
+            tp.evaluate("void (HTMLMediaElement.prototype.play = __play)")
             first.locator(".t-big").click()
             check(tp.is_visible("#show") and tp.inner_text("#showEs") == "¿Me puede hacer un descuento, por favor?", "a Talk line can be shown big")
             tp.screenshot(path=str(OUT / "13-talk-big.png"))

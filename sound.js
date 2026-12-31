@@ -27,7 +27,7 @@
   const SILENCE = URL.createObjectURL(new Blob([wav(2205)], { type: "audio/wav" }));
   const el = new Audio();
   el.preload = "auto";
-  let turn = 0, button = null, watch = 0, open = false, told = false;
+  let turn = 0, button = null, other = null, watch = 0, open = false, told = false;
 
   // Every speaker button shows what it is doing: busy (getting the sound), then playing.
   function mark(btn, state) {
@@ -43,6 +43,8 @@
     clearTimeout(watch);
     el.onended = el.ontimeupdate = el.onerror = null;
     el.pause();
+    other?.close().catch(() => {});
+    other = null;
     if (window.speechSynthesis?.speaking || window.speechSynthesis?.pending) speechSynthesis.cancel();
     mark(button, "");
   }
@@ -83,7 +85,7 @@
   function play(got, my, btn, slow, again) {
     const failed = (why) => {
       if (my !== turn) return;
-      if (!again && why !== "NotAllowedError") return play(got, my, btn, slow, true);
+      if (!again && why !== "NotAllowedError") return window.AudioContext ? otherWay(got, my, slow, why) : play(got, my, btn, slow, true);
       stop();
       report(false, why, got.src);
       toast(why === "NotAllowedError" ? "Tap the speaker to hear it." : `The sound didn't play (${why}). Close Órale completely and open it again.`);
@@ -103,6 +105,31 @@
     mark(btn, "playing");
     watch = setTimeout(() => failed("no sound started"), 2500);
     el.play().then(() => (open = true), (e) => { if (e.name !== "AbortError") failed(e.name); });
+  }
+
+  // If the <audio> element will not have it, the same sound goes through Web Audio, which shares nothing with it but the speaker.
+  async function otherWay(got, my, slow, first) {
+    clearTimeout(watch);
+    el.onended = el.ontimeupdate = el.onerror = null;
+    el.pause();
+    let why = "no sound started";
+    try {
+      const ctx = (other = new AudioContext());
+      ctx.resume();
+      const node = ctx.createBufferSource();
+      node.buffer = await ctx.decodeAudioData(await got.blob.arrayBuffer());
+      if (my !== turn) return;
+      node.playbackRate.value = slow ? 0.8 : 1; // this way the pitch drops too, so not as slow
+      node.connect(ctx.destination);
+      node.onended = () => { if (my === turn) stop(); };
+      node.start();
+      await new Promise((ok) => setTimeout(ok, 700));
+      if (my !== turn || ctx.currentTime > 0) return report(true, first, got.src + ", second way");
+    } catch (e) { why = e.name; }
+    if (my !== turn) return;
+    stop();
+    report(false, first + ", then " + why, got.src);
+    toast(`The sound didn't play (${first}, ${why}). Close Órale completely and open it again.`);
   }
 
   // The phone's own voice, for when there is no signal and no offline voice. It may stay silent, and then we say so.
@@ -126,7 +153,7 @@
   function keep(line, blob, src) {
     const old = made.size > 60 && [...made].find(([, v]) => v.url && v.url !== el.src);
     if (old) { URL.revokeObjectURL(old[1].url); made.delete(old[0]); }
-    const got = { url: URL.createObjectURL(blob), src };
+    const got = { url: URL.createObjectURL(blob), blob, src };
     made.set(line, got);
     return got;
   }
