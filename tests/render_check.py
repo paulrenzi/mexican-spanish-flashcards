@@ -215,7 +215,7 @@ try:
             docked = tp.evaluate("[...document.querySelectorAll('.mic')].map(m => m.offsetHeight)")
             check(max(docked) < 130, f"once there is a conversation the mics shrink under it ({docked})")
             said = tp.evaluate("(() => { const u = []; speechSynthesis.speak = (x) => u.push([x.text, Math.round(x.rate * 100)]); window.__said = u; return u; })()")
-            first.locator(".t-slow").click(); first.locator(".t-say").click()
+            first.locator(".t-slow").click(); tp.wait_for_timeout(200); first.locator(".t-say").click(); tp.wait_for_timeout(200)
             check(tp.evaluate("__said") == [["¿Me puede hacer un descuento, por favor?", 55], ["¿Me puede hacer un descuento, por favor?", 85]], "replay and slow replay both speak the Spanish")
             first.locator(".t-big").click()
             check(tp.is_visible("#show") and tp.inner_text("#showEs") == "¿Me puede hacer un descuento, por favor?", "a Talk line can be shown big")

@@ -22,6 +22,7 @@
   --they-ink: #2746c9;
   --night: #1b1722;
   --nav-h: 62px;
+  --top: env(safe-area-inset-top); /* where content may start */
   --pad: 20px;
   color-scheme: light;
 }
@@ -80,12 +81,21 @@ body {
 @media (prefers-color-scheme: dark) {
   body { --wall-ink: color-mix(in srgb, var(--wall) 45%, #fff); --wall-soft: color-mix(in srgb, var(--wall) 30%, var(--surface)); }
 }
+/* In a home screen app iOS lays a blur over the status bar that reaches 37px below it (measured on Paul's iPhone), tinted with
+   the page's background. No CSS turns it off, so: the page's background is the bar's own colour, and text starts under it. */
+.app { --top: calc(env(safe-area-inset-top) + 37px); }
+.app body { background: var(--wall); }
+.app body[data-mode="talk"] { background: var(--night); }
+.app body:has(.cats[open]) { background: var(--bg); }
+.app body:has(.show.you:not(.hidden)) { background: var(--you); }
+.app body:has(.show.they:not(.hidden)) { background: var(--they); }
+main { flex: 1 0 auto; background: var(--bg); }
 /* The phone's status bar has white text, so keep a wall behind it while the page scrolls */
 body::before {
   content: "";
   position: fixed;
   inset: 0 0 auto;
-  height: env(safe-area-inset-top);
+  height: var(--top);
   background: var(--wall);
   z-index: 40;
 }
@@ -109,7 +119,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 }
 
 /* ---------- Header wall ---------- */
-.wall { padding: calc(env(safe-area-inset-top) + 16px) var(--pad) 20px; transition: background-color .3s; }
+.wall { padding: calc(var(--top) + 16px) var(--pad) 20px; transition: background-color .3s; }
 .wordmark { margin: 0; font-size: 1.15rem; font-weight: 800; letter-spacing: -.01em; }
 .place { display: flex; width: 100%; align-items: flex-end; justify-content: space-between; gap: 12px; margin-top: 34px; text-align: left; }
 .place:focus-visible { outline-color: #fff; }
@@ -156,7 +166,7 @@ body[data-mode="talk"] .wall { display: none; }
 .cats::backdrop { background: var(--bg); }
 .cats[open] { animation: rise .22s cubic-bezier(.2, .8, .3, 1); }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
-.cats-top { display: flex; align-items: center; justify-content: space-between; padding: calc(env(safe-area-inset-top) + 14px) var(--pad) 12px; }
+.cats-top { display: flex; align-items: center; justify-content: space-between; padding: calc(var(--top) + 14px) var(--pad) 12px; }
 .cats-top h2 { margin: 0; font-size: 1.7rem; font-weight: 800; letter-spacing: -.02em; }
 .cats-x { width: 44px; height: 44px; margin-right: -10px; display: grid; place-items: center; }
 .cats-x svg { width: 26px; height: 26px; }
@@ -171,7 +181,7 @@ body[data-mode="talk"] .wall { display: none; }
 
 /* ---------- Phrases ---------- */
 .search {
-  position: sticky; top: env(safe-area-inset-top); z-index: 20;
+  position: sticky; top: var(--top); z-index: 20;
   display: flex; align-items: center; gap: 10px;
   padding: 0 var(--pad);
   background: var(--surface);
@@ -261,7 +271,7 @@ body[data-mode="talk"] .wall { display: none; }
 .tools { display: flex; justify-content: center; gap: 24px; margin-top: 4px; }
 
 /* ---------- Show it big: hand the phone over ---------- */
-.show { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; justify-content: safe center; overflow-y: auto; padding: calc(env(safe-area-inset-top) + 28px) 24px calc(env(safe-area-inset-bottom) + 72px); animation: fade .16s ease-out; }
+.show { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; justify-content: safe center; overflow-y: auto; padding: calc(var(--top) + 28px) 24px calc(env(safe-area-inset-bottom) + 72px); animation: fade .16s ease-out; }
 .show::after { position: fixed; }
 @keyframes fade { from { opacity: 0; } }
 .show-es { font-size: clamp(2.6rem, 13.5vw, 5rem); font-weight: 800; line-height: 1.02; letter-spacing: -.025em; margin: 0; overflow-wrap: break-word; }
@@ -271,9 +281,15 @@ body[data-mode="talk"] .wall { display: none; }
 .show.you { --wall: var(--you); }
 .show.they { --wall: var(--they); }
 
+.toast { position: fixed; z-index: 60; left: 16px; right: 16px; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 14px); max-width: 568px; margin: 0 auto; padding: 14px 18px; border-radius: 14px; background: var(--ink); color: var(--bg); font-weight: 600; line-height: 1.35; animation: fade .16s ease-out; }
+
 /* ---------- Talk ---------- */
+.app .wall { padding-top: var(--top); }
+.app .talk-top { padding-top: var(--top); }
+.app .cats-top { padding: var(--top) var(--pad) 6px; }
+.app .cats-grid .cat { height: calc((100dvh - var(--top) - 50px - env(safe-area-inset-bottom)) / 7); min-height: 84px; padding-top: 8px; padding-bottom: 10px; }
 #talkView { height: calc(100dvh - var(--nav-h) - env(safe-area-inset-bottom)); display: flex; flex-direction: column; }
-.talk-top { background: var(--night); color: #fff; padding: calc(env(safe-area-inset-top) + 6px) var(--pad) 6px; display: flex; align-items: center; justify-content: space-between; min-height: 56px; }
+.talk-top { background: var(--night); color: #fff; padding: calc(var(--top) + 6px) var(--pad) 6px; display: flex; align-items: center; justify-content: space-between; min-height: 56px; }
 .me { display: flex; align-items: center; }
 .me span { margin-right: 12px; }
 .me button { min-height: 44px; padding: 0 14px; font-weight: 600; box-shadow: inset 0 0 0 1.5px #7d758c; }

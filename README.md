@@ -20,7 +20,7 @@ Plain HTML/CSS/JS, no build step. Phrases live in `phrases.js`.
 
 The offline half: `offline.js` (page side), `offline/engine.js` (built from `offline/src` with `npm install && npm run build`; commit the output). Why it is built this way: `docs/OFFLINE-20261231.md`.
 
-Test: `python tests/offline_check.py` (no signal, weak signal, crashes; models faked), `python tests/offline_engine_check.py webkit` and `chromium` (the real models, network cut), `python tests/spares_check.py`, `python tests/render_check.py` (Playwright, iPhone and 360px viewports; add `phrases` or `talk` to run half) and `python tests/prompt_check.py`.
+Test: `python tests/offline_check.py` (no signal, weak signal, crashes; models faked), `python tests/offline_engine_check.py webkit` and `chromium` (the real models, network cut), `python tests/iphone_check.py` (the iPhone's speech quirks and top-of-screen blur, imitated), `python tests/spares_check.py`, `python tests/render_check.py` (Playwright, iPhone and 360px viewports; add `phrases` or `talk` to run half) and `python tests/prompt_check.py`.
 
 Font: Gabarito, SIL Open Font License (`fonts/OFL.txt`).
 

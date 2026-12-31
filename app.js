@@ -37,16 +37,62 @@
     addEventListener("online", pickVoice);
     addEventListener("offline", pickVoice);
   }
-  function speak(text, rate = 0.85) {
-    if (!("speechSynthesis" in window)) return;
+  // An iPhone drops speech without a word in several ways: speak() right on the heels of cancel(), speech that no tap ever
+  // unlocked, a queue stuck behind a line that never ended, and a sound session still set up for the microphone.
+  let saying = null, watch = 0, deafUntil = 0; // saying: also keeps the utterance from being garbage-collected mid-sentence
+  function hush(always) {
+    clearTimeout(watch);
+    saying = null;
+    if (!("speechSynthesis" in window) || !(always === true || speechSynthesis.speaking || speechSynthesis.pending)) return;
     speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text.replace(/…/g, " ").replace(/\s\/\s/g, ", "));
-    u.lang = voice ? voice.lang : "es-MX";
-    if (voice) u.voice = voice;
-    u.rate = rate;
-    speechSynthesis.speak(u);
+    deafUntil = Date.now() + 100;
   }
+  // "playback" is the loudspeaker, silent switch or not. Talk sets it to "auto" before it opens the microphone.
+  function session(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {} }
+  function speak(text, rate = 0.85, retry = false) {
+    if (!("speechSynthesis" in window)) return toast("This browser can't speak.");
+    hush(retry);
+    $("toast").classList.add("hidden");
+    const u = saying = new SpeechSynthesisUtterance(text.replace(/…/g, " ").replace(/\s\/\s/g, ", "));
+    u.lang = voice ? voice.lang : "es-MX";
+    if (voice && !retry) u.voice = voice; // the second try lets the phone pick
+    u.rate = rate;
+    let heard = false;
+    u.onstart = u.onboundary = u.onend = () => { heard = true; };
+    u.onerror = (e) => { if (!/cancel|interrupt/.test(e.error)) u.why = e.error; };
+    const go = () => {
+      if (saying !== u) return;
+      session("playback");
+      speechSynthesis.resume();
+      speechSynthesis.speak(u);
+      watch = setTimeout(() => {
+        if (saying !== u || heard) return;
+        if (!retry) return speak(text, rate, true);
+        toast(`The phone's voice didn't start${u.why ? ` (${u.why})` : ""}. Tap the speaker again, or close Órale and open it.`);
+      }, 1500);
+    };
+    const wait = deafUntil - Date.now();
+    if (wait > 0) setTimeout(go, wait); else go();
+  }
+  let toastOff = 0;
+  function toast(msg) {
+    $("toast").textContent = msg;
+    $("toast").classList.remove("hidden");
+    clearTimeout(toastOff);
+    toastOff = setTimeout(() => $("toast").classList.add("hidden"), 7000);
+  }
+  // The first tap unlocks speech, so that a translation can be read out when it arrives. Not a microphone tap: see WebKit bug 218815.
+  document.addEventListener("click", function unlock(e) {
+    if (e.target.closest?.(".mic")) return;
+    document.removeEventListener("click", unlock, true);
+    if (!("speechSynthesis" in window)) return;
+    const u = new SpeechSynthesisUtterance(".");
+    u.volume = 0;
+    speechSynthesis.speak(u);
+  }, true);
   window.oraleSpeak = speak;
+  window.oraleHush = hush;
+  window.oraleSession = session;
 
   // ---------- Categories ----------
   const count = (id) => PHRASES.filter((p) => p.cat === id).length;

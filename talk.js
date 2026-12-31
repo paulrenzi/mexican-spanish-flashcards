@@ -181,7 +181,7 @@
     $("turns").innerHTML = "";
     $("talkClear").classList.add("hidden");
     paintPack();
-    window.speechSynthesis?.cancel();
+    window.oraleHush();
   });
   const MESSAGES = {
     origin_not_connected: "The voice server isn't connected yet. Typed phrasebook phrases still work.",
@@ -228,7 +228,8 @@
   }
 
   async function start(from) {
-    window.speechSynthesis?.cancel(); // or the mic hears the phone talking
+    window.oraleHush(); // or the mic hears the phone talking
+    window.oraleSession("auto");
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
       return setError(addTurn(from, ""), "This browser can't record audio. Type it instead.");
     // The offline model needs plain sound, kept alongside the recording in case the signal turns out to be no good.

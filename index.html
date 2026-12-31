@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body data-cat="garden" data-mode="list">
+  <script>if (navigator.standalone) document.documentElement.classList.add("app"); // opened from an iPhone's home screen</script>
   <header class="wall" id="hero">
     <h1 class="wordmark">¡Órale!</h1>
     <button class="place" id="catBtn" aria-haspopup="dialog" aria-label="Change situation">
@@ -130,6 +131,8 @@
     <p class="show-en" id="showEn"></p>
     <p class="show-hint">Tap anywhere to close</p>
   </div>
+
+  <div class="toast hidden" id="toast" role="status"></div>
 
   <script src="phrases.js"></script>
   <script src="app.js"></script>
