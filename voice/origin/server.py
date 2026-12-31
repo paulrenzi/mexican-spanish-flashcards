@@ -3,6 +3,8 @@
 POST /stt?lang=es|en  body = the browser's own recording (mp4/webm/wav; ffmpeg decodes it)  ->  {"text": "...", "ms": 123}
 POST /translate  {"text": "...", "from": "en"|"es", "me": "m"|"f"|"", "ctx": [{"from","text","out"}]}  ->  {"text": "...", "ms": 1234}
                  me = the app owner's gender, ctx = the last few turns (prompt.py builds the request)
+POST /tts  {"text": Spanish}  ->  audio/mpeg (speech.py: Piper on this CPU, free, no quota)
+POST /played  {"ok", "why", "src", ...}  ->  {} ; only logged: did the speaker button really make a sound on that phone?
 Header X-Origin-Secret must match ORIGIN_SECRET. Only the Cloudflare Worker knows it.
 
 Speech-to-text is NVIDIA Parakeet TDT 0.6B v3 (CC-BY-4.0, int8 ONNX via onnx-asr) on this box's CPU:
@@ -22,11 +24,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from claude_line import Spares
 from prompt import SYS, build, fix_places
+from speech import mp3, samples
 
 HERE = pathlib.Path(__file__).resolve().parent
 SECRET = os.environ.get("ORIGIN_SECRET", "")
 PORT = int(os.environ.get("PORT", "8791"))
 MAX_CHARS = 400
+MAX_SPOKEN = 900  # a translation with its numbers written out
 SLOTS = threading.BoundedSemaphore(int(os.environ.get("SLOTS", "2")))
 SPARES = Spares()
 MAX_AUDIO = 1_000_000  # ~30 s of 16 kHz mono 16-bit WAV; a phone's AAC is far smaller
@@ -68,9 +72,11 @@ def translate(text, src, me="", ctx=()):
 
 class H(BaseHTTPRequestHandler):
     def reply(self, code, obj):
-        b = json.dumps(obj, ensure_ascii=False).encode()
+        self.send(code, "application/json; charset=utf-8", json.dumps(obj, ensure_ascii=False).encode())
+
+    def send(self, code, ctype, b):
         self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
         self.wfile.write(b)
@@ -80,7 +86,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path, _, query = self.path.partition("?")
-        if path not in ("/stt", "/translate"):
+        if path not in ("/stt", "/translate", "/tts", "/played"):
             return self.reply(404, {"error": "not found"})
         if not SECRET or not hmac.compare_digest(self.headers.get("X-Origin-Secret", ""), SECRET):
             return self.reply(403, {"error": "forbidden"})
@@ -88,10 +94,15 @@ class H(BaseHTTPRequestHandler):
             return self.stt(query)
         try:
             body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 16384)))
+            if path == "/played":
+                self.log_message("played %s", json.dumps({k: str(v)[:80] for k, v in list(body.items())[:8]}))
+                return self.reply(200, {})
             text, src = str(body.get("text", "")).strip(), body.get("from")
             me, ctx = body.get("me"), body.get("ctx")
         except Exception:
             return self.reply(400, {"error": "bad json"})
+        if path == "/tts":
+            return self.tts(text)
         if src not in SYS or not text or len(text) > MAX_CHARS:
             return self.reply(400, {"error": f"need text (1-{MAX_CHARS} chars) and from en|es"})
         if not SLOTS.acquire(timeout=20):
@@ -107,6 +118,19 @@ class H(BaseHTTPRequestHandler):
         ms = int((time.time() - t) * 1000)
         self.log_message("%s %d chars ctx %d %d ms%s", src, len(text), len(ctx) if isinstance(ctx, list) else 0, ms, "" if warm else " cold")
         self.reply(200, {"text": out, "ms": ms})
+
+    def tts(self, text):
+        if not text or len(text) > MAX_SPOKEN:
+            return self.reply(400, {"error": f"need text (1-{MAX_SPOKEN} chars)"})
+        t = time.time()
+        try:
+            a = samples(text)
+            b = mp3(a)
+        except Exception as e:
+            self.log_message("tts failed: %s", e)
+            return self.reply(502, {"error": "tts_failed"})
+        self.log_message("tts %d chars %.1f s %d ms", len(text), a.size / 22050, (time.time() - t) * 1000)
+        self.send(200, "audio/mpeg", b)
 
     def stt(self, query):
         n = int(self.headers.get("Content-Length") or 0)

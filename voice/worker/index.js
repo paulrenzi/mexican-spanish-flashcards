@@ -1,13 +1,16 @@
 // mx-voice: the public half of voice dictation.
 //   POST /stt?lang=es|en   body = the browser's own recording (the origin decodes it) -> {text}
 //   POST /translate        {"text", "from": "en"|"es", "me": "m"|"f"|"", "ctx": [{from,text,out}]} -> {text, ms}
-// Both forward to the oracle-vm origin with the shared secret, over the ORIGIN binding (Workers VPC -> Cloudflare Tunnel
+//   POST /tts              {"text"}: Spanish, numbers written out -> audio/mpeg
+//   POST /played           {"ok", "why", ...}: did the speaker button make a sound? Only logged.
+// All forward to the claude-dev origin with the shared secret, over the ORIGIN binding (Workers VPC -> Cloudflare Tunnel
 // mx-voice-origin -> 127.0.0.1:8791; the origin has no public hostname): /stt runs Parakeet on its CPU (free, no quota),
 // /translate runs claude -p on the Max plan. No Anthropic key lives here, by rule.
 
 const ALLOWED = ["https://paulrenzi.github.io", "http://localhost:8765"];
 const MAX_AUDIO = 1_000_000; // ~30 s of 16 kHz mono 16-bit WAV
 const MAX_TEXT = 400;
+const MAX_SPOKEN = 900;
 const MAX_CTX = 4; // earlier lines sent along so "it" and "the red one" make sense
 
 function cors(req) {
@@ -42,6 +45,7 @@ async function forward(req, env, path, type, body) {
     body,
   }).catch(() => null);
   if (!r) return json(req, 502, { error: "origin_unreachable" });
+  if (r.ok && r.headers.get("Content-Type") === "audio/mpeg") return new Response(r.body, { headers: { "Content-Type": "audio/mpeg", ...cors(req) } });
   const d = await r.json().catch(() => ({ error: "origin_bad_reply" }));
   return json(req, r.ok ? 200 : r.status === 503 ? 503 : 502, d);
 }
@@ -59,13 +63,23 @@ async function translate(req, env) {
   return forward(req, env, "/translate", "application/json", JSON.stringify({ text, from: body.from, me, ctx }));
 }
 
+async function small(req, env, path) {
+  if (!connected(env)) return json(req, 503, { error: "origin_not_connected" });
+  const raw = await req.text();
+  let body;
+  try { body = JSON.parse(raw); } catch { return json(req, 400, { error: "bad json" }); }
+  if (raw.length > 4000 || (path === "/tts" && !(body.text && String(body.text).length <= MAX_SPOKEN))) return json(req, 400, { error: "need text" });
+  return forward(req, env, path, "application/json", raw);
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(req) });
     if (req.method === "GET" && url.pathname === "/") return json(req, 200, { ok: true, origin: connected(env) });
-    if (req.method !== "POST" || !["/stt", "/translate"].includes(url.pathname)) return json(req, 404, { error: "not found" });
+    if (req.method !== "POST" || !["/stt", "/translate", "/tts", "/played"].includes(url.pathname)) return json(req, 404, { error: "not found" });
     if (url.pathname === "/stt") return stt(req, env, url);
+    if (url.pathname === "/tts" || url.pathname === "/played") return small(req, env, url.pathname);
     // Only translation spends the Max plan, so only it is capped per IP.
     const ip = req.headers.get("CF-Connecting-IP") || "?";
     const { success } = await env.LIMIT.limit({ key: ip });
