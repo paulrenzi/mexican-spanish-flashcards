@@ -1,5 +1,7 @@
 # Handoff: voice dictation v1 built, one link missing (2026-09-29)
 
+> **2026-12-31:** the model is now Sonnet 5.6 and Talk works offline. See `OFFLINE-20261231.md`.
+
 **Written on top of HEAD `9edf2c3`** (repo `mexican-spanish-flashcards`, branch `main`); the build is in the commit
 that adds this file. **Supersedes** `docs/HANDOFF-VOICE-DICTATION-BUILD-20260929.md` (the build plan).
 The authority is still `docs/SCOPE-VOICE-DICTATION.md` §1 / §3b.

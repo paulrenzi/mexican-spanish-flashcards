@@ -1,0 +1,8 @@
+{
+  "name": "orale-offline-engine",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": { "@huggingface/transformers": "4.4.0", "onnxruntime-web": "1.31.1" },
+  "devDependencies": { "esbuild": "*" }
+}

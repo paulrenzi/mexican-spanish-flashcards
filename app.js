@@ -23,7 +23,8 @@
   let voice = null;
   function pickVoice() {
     if (!("speechSynthesis" in window)) return;
-    const vs = speechSynthesis.getVoices().filter((v) => v.lang && v.lang.toLowerCase().startsWith("es"));
+    let vs = speechSynthesis.getVoices().filter((v) => v.lang && v.lang.toLowerCase().startsWith("es"));
+    if (!navigator.onLine && vs.some((v) => v.localService)) vs = vs.filter((v) => v.localService); // some Android voices need the internet
     voice =
       vs.find((v) => /es[-_]mx/i.test(v.lang)) ||
       vs.find((v) => /es[-_]us/i.test(v.lang)) ||
@@ -33,6 +34,8 @@
   if ("speechSynthesis" in window) {
     pickVoice();
     speechSynthesis.addEventListener?.("voiceschanged", pickVoice);
+    addEventListener("online", pickVoice);
+    addEventListener("offline", pickVoice);
   }
   function speak(text, rate = 0.85) {
     if (!("speechSynthesis" in window)) return;
@@ -306,6 +309,7 @@
       $("listView").classList.toggle("hidden", state.mode !== "list");
       $("talkView").classList.toggle("hidden", state.mode !== "talk");
       document.body.dataset.mode = state.mode;
+      dispatchEvent(new Event("orale:mode"));
       tintBar();
       scrollTo({ top: 0 });
     }));

@@ -1,0 +1,5 @@
+offline/engine.js -text
+offline/pack.js -text
+*.onnx binary
+*.wasm binary
+*.woff2 binary

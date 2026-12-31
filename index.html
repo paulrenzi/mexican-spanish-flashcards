@@ -84,6 +84,7 @@
       </div>
       <button class="fresh hidden" id="talkClear">New chat</button>
     </div>
+    <button class="pack-bar hidden" id="packBar" aria-haspopup="dialog"><span id="packBarTxt"></span><span class="pack-more" id="packBarMore"></span></button>
     <ul class="turns" id="turns" aria-live="polite"></ul>
     <div class="mics">
       <button class="mic" data-from="en" data-hint="Tap and speak" data-stop="Tap to stop">
@@ -113,6 +114,17 @@
     <div class="cats-grid" id="catsGrid"></div>
   </dialog>
 
+  <dialog class="pack" id="pack" aria-labelledby="packTitle">
+    <div class="pack-in">
+      <div class="pack-top"><h2 id="packTitle">Talk without signal</h2><button class="cats-x" id="packX" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <p id="packText"></p>
+      <div class="pack-prog hidden" id="packProg"><div class="pack-track"><div class="pack-fill" id="packFill"></div></div><span id="packGot"></span></div>
+      <p class="pack-note" id="packNote"></p>
+      <button class="pack-go" id="packGo"></button>
+      <button class="pack-rm hidden" id="packRemove">Remove it from this phone</button>
+    </div>
+  </dialog>
+
   <div class="show hidden" id="show" role="dialog" aria-label="Phrase shown large">
     <p class="show-es" id="showEs" lang="es"></p>
     <p class="show-en" id="showEn"></p>
@@ -122,5 +134,6 @@
   <script src="phrases.js"></script>
   <script src="app.js"></script>
   <script src="talk.js"></script>
+  <script type="module" src="offline.js"></script>
 </body>
 </html>

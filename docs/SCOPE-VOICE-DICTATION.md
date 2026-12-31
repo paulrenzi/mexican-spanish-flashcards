@@ -1,5 +1,7 @@
 # Scope — Mexican Spanish voice dictation (2026-09-28)
 
+> **2026-12-31:** the model is now Sonnet 5.6 and Talk works offline. See `OFFLINE-20261231.md`.
+
 **Written at HEAD `34903df`**; answers `docs/HANDOFF-VOICE-DICTATION-20260928.md`.
 Scope only. **Nothing is built.** Harness: `tools/voice-eval/`.
 

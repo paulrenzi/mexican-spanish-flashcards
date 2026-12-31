@@ -1,0 +1,132 @@
+"""Talk with no signal, a weak signal, and no pack. Usage: python tests/offline_check.py [url]
+The speech and translation models are faked here (the real pack is 480 MB); tests/offline_engine_check.py runs the real ones."""
+import sys, subprocess, time, pathlib
+from playwright.sync_api import sync_playwright
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+OUT = ROOT / "tests" / "shots"
+OUT.mkdir(exist_ok=True)
+sys.stdout.reconfigure(encoding="utf-8")
+url, server = (sys.argv[1] if len(sys.argv) > 1 else None), None
+if not url:
+    server = subprocess.Popen([sys.executable, "-m", "http.server", "8769"], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1)
+    url = "http://localhost:8769/"
+API = "https://mx-voice.paulmichaelrenzi.workers.dev/"
+fails = []
+def check(cond, msg):
+    print(("PASS " if cond else "FAIL ") + msg)
+    if not cond: fails.append(msg)
+
+# Stands in for the engine: the page, the storage, the microphone path and the worker plumbing stay real.
+FAKE_ENGINE = """self.onmessage = ({ data }) => { const { id, op } = data;
+  if (op === 'stt') { let p = 0; for (const x of data.audio) p = Math.max(p, Math.abs(x)); self.postMessage({ id, ok: `heard ${data.lang} ${(data.audio.length / 16000).toFixed(0)}s ${p > .01 ? 'sound' : 'silence'}` }); }
+  else if (op === 'mt') self.postMessage(data.text.includes('BREAK') ? { id, error: 'boom' } : { id, ok: `[${data.from}${data.me || ''}] ${data.text}` });
+  else self.postMessage({ id, ok: null }); };"""
+FILL = """async (code) => { const { FILES } = await import('./offline/pack.js'), disk = await import('./offline/store.js');
+  for (const f of FILES) for (const sha of f.sha) await disk.put(sha, f.name === 'engine.js' ? new TextEncoder().encode(code).buffer : new ArrayBuffer(1)); }"""
+
+try:
+    with sync_playwright() as pw:
+        b = pw.chromium.launch(args=["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"])
+        def page(scheme="light", w=390, h=844):
+            c = b.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, is_mobile=True, has_touch=True, permissions=["microphone"], color_scheme=scheme)
+            p = c.new_page(); p.errs = []; p.on("pageerror", lambda e: p.errs.append(str(e)))
+            p.calls = []; p.net = {"mode": "ok"}
+            def api(route):
+                p.calls.append(route.request.url.removeprefix(API).split("?")[0])
+                if p.net["mode"] == "dead": return route.abort()
+                if p.net["mode"] == "hang": return None
+                if p.net["mode"] == "down": return route.fulfill(status=503, content_type="application/json", body='{"error":"origin_unreachable"}')
+                route.fulfill(status=200, content_type="application/json", body='{"text":"from the server"}')
+            p.route(API + "**", api)
+            p.goto(url); p.wait_for_function("window.oraleOffline && oraleOffline.status.state !== 'checking'")
+            p.click(".mode[data-mode=talk]")
+            return c, p
+        def say(p, text, lang="en"):
+            n = p.locator(".turn").count()
+            p.fill("#talkText", text); p.click(f"[data-type-from={lang}]")
+            t = time.time()
+            p.wait_for_function(f"document.querySelectorAll('.turn').length === {n + 1} && document.querySelector('.turn:last-child .t-out, .turn:last-child .t-err')", timeout=15000)
+            last = p.locator(".turn").last
+            err = last.locator(".t-err")
+            return (err.inner_text() if err.count() else last.locator(".t-out").inner_text()), (last.locator(".t-src").inner_text() if last.locator(".t-src").count() else ""), time.time() - t
+        def speak(p, lang="en"):
+            n = p.locator(".turn").count()
+            p.click(f".mic[data-from={lang}]"); p.wait_for_selector(".mic.rec"); p.wait_for_timeout(1500); p.click(f".mic[data-from={lang}]")
+            p.wait_for_function(f"document.querySelectorAll('.turn').length === {n + 1} && document.querySelector('.turn:last-child .t-out, .turn:last-child .t-err')", timeout=20000)
+            last = p.locator(".turn").last
+            return last.inner_text()
+
+        # ---- no pack ----
+        c, p = page()
+        check(p.inner_text("#packBar").split("\n")[0] == "Make Talk work without signal", "without the pack, Talk offers it")
+        p.screenshot(path=str(OUT / "20-offline-offer.png"))
+        p.click("#packBar"); check(p.is_visible("#pack") and p.inner_text("#packGo") == "Download 480 MB", f"the sheet says the size ({p.inner_text('#packGo')})")
+        p.wait_for_timeout(300); p.screenshot(path=str(OUT / "21-offline-sheet.png")); p.click("#packX")
+        check(not p.is_visible("#pack"), "the sheet closes")
+        p.net["mode"] = "dead"; c.set_offline(True)
+        out, src, _ = say(p, "The pump is making a noise")
+        check("No signal" in out and "Wi-Fi" in out, f"no signal and no pack says what to do ({out!r})")
+        out, src, _ = say(p, "¿Hay un cajero por aquí?", "es")
+        check(src == "From the phrasebook", "phrasebook lines still work with neither")
+        check("No signal" in p.inner_text("#packBar"), "the bar says there is no signal")
+        check(not p.errs, f"no JS errors {p.errs}"); p.unroute_all(behavior="ignoreErrors"); c.close()
+
+        # ---- pack on board ----
+        c, p = page()
+        p.evaluate(FILL, FAKE_ENGINE); p.reload(); p.wait_for_function("window.oraleOffline?.ready()"); p.click(".mode[data-mode=talk]")
+        check(p.inner_text("#packBar").strip() == "Ready to work without signal", "with the pack, Talk says it is ready")
+        out, src, _ = say(p, "The pump is making a noise")
+        check(out == "from the server" and src == "Translated by Claude", "with signal Claude still does it")
+        check(not p.is_visible("#packBar"), "the bar gets out of the way of a conversation")
+        c.set_offline(True); p.click("[data-me=f]"); p.calls.clear()
+        out, src, s = say(p, "The pump is making a noise")
+        check(out == "[enf] The pump is making a noise" and src == "Offline, may be rough" and s < 2 and not p.calls, f"signal gone mid-conversation: done on the phone at once, and labelled ({out!r}, {src!r}, {s:.1f} s, calls {p.calls})")
+        check("No signal" in p.inner_text("#packBar"), "the bar says there is no signal")
+        got = speak(p, "es")
+        check("heard es" in got and "sound" in got and "[esf]" in got and not p.calls, f"speech with no signal goes mic -> phone -> translation ({got!r})")
+        p.screenshot(path=str(OUT / "22-offline-talk.png"))
+        out, _, _ = say(p, "BREAK it"); check("couldn't do that one" in out, "an offline failure says so")
+        c.set_offline(False); p.wait_for_function("!document.querySelector('#packBar:not(.hidden)')")
+        out, src, _ = say(p, "Back again"); check(src == "Translated by Claude", "signal back: Claude again")
+
+        # The phone claims to be online, but nothing answers (Akumal Pueblo).
+        p.net["mode"] = "hang"; p.calls.clear()
+        out, src, s = say(p, "The water is off")
+        check(src == "Offline, may be rough" and 4.5 < s < 7, f"a signal too weak to answer: 5 seconds, then the phone does it ({s:.1f} s)")
+        out, src, s2 = say(p, "The power is off")
+        check(s2 < 2 and p.calls == ["translate"], f"and the next line does not wait again ({s2:.1f} s)")
+        p.evaluate("dispatchEvent(new Event('online'))"); p.net["mode"] = "down"; p.calls.clear()
+        out, src, s = say(p, "Is the server up?")
+        check(src == "Offline, may be rough" and s < 2, "our own server being down falls back too")
+        got = speak(p, "en"); check("heard en" in got and p.calls.count("stt") == 1, f"speech falls back the same way ({got!r})")
+
+        # A crash while a model loads leaves its note behind.
+        p.add_init_script("if ((sessionStorage.crashed ??= 0) < 2) { sessionStorage.crashed++; localStorage.setItem('orale:loading', '1'); }")
+        p.reload(); p.wait_for_function("window.oraleOffline?.ready()"); p.click(".mode[data-mode=talk]"); p.net["mode"] = "dead"; c.set_offline(True)
+        check(p.evaluate("oraleOffline.canHear() && localStorage.getItem('orale:tight') === '1'"), "after one crash, one model at a time")
+        got = speak(p, "es"); check("[esf] heard es" in got, f"which still hears and translates ({got!r})")
+        c.set_offline(False); p.reload(); p.wait_for_function("window.oraleOffline?.ready()"); p.click(".mode[data-mode=talk]"); c.set_offline(True)
+        check(not p.evaluate("oraleOffline.canHear()"), "after a second crash, offline listening is off")
+        got = speak(p, "en"); check("microphone key on your keyboard" in got, f"and it says what to do instead ({got!r})")
+        out, src, _ = say(p, "Still works typed"); check(out.startswith("[en"), "typing still translates")
+        p.click("#packBar"); p.click("#packGo"); check(p.evaluate("oraleOffline.canHear()"), "listening can be switched back on"); 
+        p.wait_for_timeout(300); p.screenshot(path=str(OUT / "23-offline-ready.png"))
+        p.click("#packRemove"); p.wait_for_function("oraleOffline.status.state === 'none'"); check(True, "the pack can be removed")
+        check(not p.errs, f"no JS errors {p.errs}"); p.unroute_all(behavior="ignoreErrors"); c.close()
+
+        # ---- half downloaded, dark, narrow ----
+        c, p = page("dark", 360, 740)
+        p.evaluate("async () => { const { FILES } = await import('./offline/pack.js'), d = await import('./offline/store.js'); for (const sha of FILES.find(f => f.name === 'canary/encoder.onnx').sha) await d.put(sha, new ArrayBuffer(1)); }")
+        p.route("**/huggingface.co/**", lambda r: None); p.route("**/offline/*.wasm", lambda r: None); p.reload(); p.wait_for_function("window.oraleOffline?.status.state === 'partial'"); p.click(".mode[data-mode=talk]")
+        check("133 of 480 MB" in p.inner_text("#packBar"), f"a stopped download shows how far it got ({p.inner_text('#packBar')!r})")
+        p.click("#packBar"); p.click("#packGo"); p.wait_for_timeout(500)
+        check(p.inner_text("#packGo") == "Pause", "Carry on turns into Pause"); p.screenshot(path=str(OUT / "24-offline-loading-dark.png"))
+        p.click("#packGo"); p.wait_for_function("oraleOffline.status.state === 'partial'"); check(p.inner_text("#packGo") == "Carry on", "Pause pauses and keeps what it has")
+        check(p.evaluate("document.documentElement.scrollWidth <= innerWidth"), "nothing overflows at 360px"); check(not p.errs, f"no JS errors {p.errs}")
+        p.unroute_all(behavior="ignoreErrors"); b.close()
+finally:
+    if server: server.terminate()
+print("\nALL PASS" if not fails else f"\n{len(fails)} FAILED")
+sys.exit(1 if fails else 0)

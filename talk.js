@@ -1,4 +1,5 @@
 // Talk: say it in English or Spanish, see it in the other. Mic -> Parakeet on our server (/stt) -> exact phrasebook match or Claude (/translate).
+// With no signal, or one too weak to answer in time, the offline pack (offline.js) does both jobs on the phone.
 (() => {
   const API = "https://mx-voice.paulmichaelrenzi.workers.dev";
   const MAX_SECONDS = 15;
@@ -58,6 +59,80 @@
   }));
   paintMe();
 
+  // ---------- Signal: a phone in a dead spot often still claims to be online, so believe the last request that failed ----------
+  const LOST_FOR = 60000;
+  const pack = () => window.oraleOffline;
+  const canTranslate = () => !!pack()?.ready();
+  const canHear = () => !!pack()?.canHear();
+  let lostAt = 0;
+  const noSignal = () => !navigator.onLine || Date.now() - lostAt < LOST_FOR;
+  async function server(path, opts, ms) {
+    const c = new AbortController(), timer = setTimeout(() => c.abort(), ms);
+    try {
+      const r = await fetch(API + path, { ...opts, signal: c.signal }), d = await r.json();
+      lostAt = 0;
+      return { ok: r.ok, d };
+    } catch { lostAt = Date.now(); return null; }
+    finally { clearTimeout(timer); paintPack(); }
+  }
+  addEventListener("online", () => { lostAt = 0; paintPack(); });
+  addEventListener("offline", () => paintPack());
+
+  // ---------- The offline pack: one line under the header, and the sheet it opens ----------
+  const mb = (n) => Math.round(n / 1e6);
+  const talking = () => document.body.dataset.mode === "talk";
+  // An iPhone keeps Safari's storage and the home screen app's apart, so a pack downloaded in Safari would not be in the app.
+  const inSafariTab = /iPhone|iPad/.test(navigator.userAgent) && navigator.standalone === false;
+  function paintPack() {
+    const s = pack()?.status;
+    if (!s) return;
+    const got = `${mb(s.got)} of ${mb(s.total)} MB`, lost = noSignal(), chat = !!$("turns").children.length;
+    const line = s.state === "loading" ? ["Downloading, keep this open", got]
+      : s.state === "partial" ? [s.error ? "Download stopped" : "Download paused", got]
+      : s.state === "ready" ? (lost ? ["No signal. Translating on this phone", ""] : chat ? null : ["Ready to work without signal", ""])
+      : s.state === "none" ? (lost ? ["No signal. Phrases still work", "Why?"] : chat ? null : ["Make Talk work without signal", "Get it"]) : null;
+    $("packBar").classList.toggle("hidden", !line);
+    $("packBar").style.setProperty("--done", s.state === "loading" || s.state === "partial" ? s.got / s.total : 0);
+    if (line) { $("packBarTxt").textContent = line[0]; $("packBarMore").textContent = line[1]; }
+    $("packText").textContent = {
+      checking: "One moment…",
+      none: `Download the translator to this phone and Talk works with no signal: it hears both languages and translates them right here. It's ${mb(s.total)} MB, so use Wi-Fi.`,
+      loading: "Keep Órale open until it finishes. If it gets cut off, it picks up where it stopped.",
+      partial: s.error || "What you have is saved. It picks up where it stopped.",
+      ready: "It's on this phone. When there's no signal, or not enough, Talk switches to it by itself.",
+      unsupported: "This browser won't let Órale store the translator. A private window can cause that.",
+    }[s.state];
+    $("packNote").textContent = s.state === "none" && inSafariTab
+      ? "Do this in the Órale app on your home screen. A download made here in Safari stays in Safari."
+      : s.state === "ready" && !s.speech ? "Listening without signal is off, because Órale closed while starting it. Typing still works, and so does the microphone key on your keyboard."
+      : "Offline translations are rougher than the ones you get with signal.";
+    $("packProg").classList.toggle("hidden", s.state !== "loading" && s.state !== "partial");
+    $("packFill").style.width = (100 * s.got) / s.total + "%";
+    $("packGot").textContent = got;
+    const go = { none: `Download ${mb(s.total)} MB`, loading: "Pause", partial: "Carry on" }[s.state] || (s.state === "ready" && !s.speech ? "Try listening again" : "");
+    $("packGo").textContent = go;
+    $("packGo").classList.toggle("hidden", !go);
+    $("packRemove").classList.toggle("hidden", s.state !== "ready" && s.state !== "partial");
+    warmUp();
+  }
+  // Start the models before the first tap, but only when they are about to be needed.
+  let warmed = false;
+  function warmUp() {
+    if (warmed || !talking() || !canTranslate() || !noSignal()) return;
+    warmed = true;
+    pack().warm(["en", "es"]);
+  }
+  addEventListener("orale:mode", paintPack);
+  addEventListener("orale:pack", () => pack().onchange(paintPack)); // offline.js is a module, so it arrives after this file
+  $("packBar").addEventListener("click", () => $("pack").showModal());
+  $("packX").addEventListener("click", () => $("pack").close());
+  $("pack").addEventListener("click", (e) => e.target === $("pack") && $("pack").close());
+  $("packGo").addEventListener("click", () => {
+    const s = pack().status;
+    if (s.state === "loading") pack().pause(); else if (s.state === "ready") pack().retrySpeech(); else pack().download();
+  });
+  $("packRemove").addEventListener("click", () => { warmed = false; pack().remove(); });
+
   // ---------- Turns: newest at the bottom, next to the mics ----------
   function toEnd() { $("turns").scrollTop = $("turns").scrollHeight; }
   function addTurn(from, msg) {
@@ -66,6 +141,7 @@
     li.innerHTML = `<p class="t-wait">${esc(msg)}</p>`;
     $("turns").append(li);
     $("talkClear").classList.remove("hidden");
+    paintPack();
     toEnd();
     return li;
   }
@@ -85,7 +161,7 @@
     li.innerHTML = `
       <p class="t-heard" lang="${from}">${esc(text)}</p>
       <p class="t-out${out.length > 90 ? " long" : ""}" lang="${from === "en" ? "es" : "en"}">${esc(out)}</p>
-      <div class="t-foot"><span class="t-src">${source === "phrasebook" ? "From the phrasebook" : "Translated by Claude"}</span>
+      <div class="t-foot"><span class="t-src">${{ phrasebook: "From the phrasebook", claude: "Translated by Claude", offline: "Offline, may be rough" }[source]}</span>
         <span class="t-acts">
           <button class="t-slow" aria-label="Hear the Spanish slowly">Slow</button>
           <button class="t-say" aria-label="Hear the Spanish">${SPK}</button>
@@ -104,6 +180,7 @@
     history = [];
     $("turns").innerHTML = "";
     $("talkClear").classList.add("hidden");
+    paintPack();
     window.speechSynthesis?.cancel();
   });
   const MESSAGES = {
@@ -120,14 +197,23 @@
     // Mid-conversation a lone word leans on what was just said ("light": la luz, or ligero?), so Claude gets it.
     if (m && !(m.p.kind === "word" && ctx.length)) return book();
     setWait(li, "Translating…", text);
-    let r, d;
-    try {
-      r = await fetch(API + "/translate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, from, me, ctx }) });
-      d = await r.json();
-    } catch { return m ? book() : setError(li, "No connection to the translator.", text); }
-    if (!r.ok || !d.text) return m ? book() : setError(li, why(d, "Translation failed. Try again."), text);
-    setResult(li, from, text, d.text, "claude");
+    const local = canTranslate();
+    let r = null;
+    if (!(local && noSignal())) {
+      r = await server("/translate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, from, me, ctx }) }, local ? 5000 : 25000);
+      if (r?.ok && r.d.text) return setResult(li, from, text, r.d.text, "claude");
+    }
+    if (m) return book();
+    if (local) {
+      try {
+        const out = await pack().mt(text, from, me);
+        if (out) return setResult(li, from, text, out, "offline");
+      } catch (e) { console.warn("offline translation:", e.message); }
+      return setError(li, "The offline translator couldn't do that one. Try saying it another way.", text);
+    }
+    setError(li, r ? why(r.d, "Translation failed. Try again.") : NO_PACK, text);
   }
+  const NO_PACK = "No signal. Next time you're on Wi-Fi, download the offline translator and Talk will work here too.";
 
   // ---------- Recording: sent as the browser made it (Safari mp4, Chrome webm); the server decodes it ----------
   let rec = null;
@@ -145,9 +231,12 @@
     window.speechSynthesis?.cancel(); // or the mic hears the phone talking
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
       return setError(addTurn(from, ""), "This browser can't record audio. Type it instead.");
-    let stream;
+    // The offline model needs plain sound, kept alongside the recording in case the signal turns out to be no good.
+    let sound = null, stream;
+    if (canHear()) try { sound = pack().capture(); } catch {}
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch { return setError(addTurn(from, ""), "Microphone access was blocked. Allow it in your browser settings, or type instead."); }
+    catch { sound?.end(); return setError(addTurn(from, ""), "Microphone access was blocked. Allow it in your browser settings, or type instead."); }
+    sound?.from(stream).catch(() => { sound = null; });
     const chunks = [];
     const mr = new MediaRecorder(stream);
     const li = addTurn(from, from === "en" ? "Listening…" : "Escuchando…");
@@ -155,14 +244,24 @@
     rec = { mr, from, li, timer: setTimeout(stop, MAX_SECONDS * 1000) };
     mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     mr.onstop = async () => {
+      const plainSound = sound?.end();
       stream.getTracks().forEach((t) => t.stop());
       const audio = new Blob(chunks, { type: mr.mimeType || "audio/mp4" });
       if (Date.now() - began < 600 || !audio.size) return setError(li, "That was too short. Tap, speak, then tap again.");
       setWait(li, "Writing it down…");
-      let r, d;
-      try { r = await fetch(`${API}/stt?lang=${from}`, { method: "POST", headers: { "Content-Type": audio.type }, body: audio }); d = await r.json(); }
-      catch { return setError(li, "No connection to speech-to-text."); }
-      if (!r.ok) return setError(li, why(d, "Speech-to-text failed. Try again."));
+      const local = canHear() && plainSound?.length > 8000;
+      let d = null, r = null;
+      if (!(local && noSignal())) {
+        r = await server(`/stt?lang=${from}`, { method: "POST", headers: { "Content-Type": audio.type }, body: audio }, local ? 6000 : 25000);
+        if (r?.ok) d = r.d;
+      }
+      if (!d && local) {
+        const peak = plainSound.reduce((a, x) => Math.max(a, Math.abs(x)), 0);
+        try { d = { peak, text: peak < 0.01 ? "" : await pack().stt(plainSound, from) }; }
+        catch (e) { console.warn("offline speech:", e.message); }
+      }
+      if (!d) return setError(li, r ? why(r.d, "Speech-to-text failed. Try again.")
+        : canTranslate() ? "Can't listen without signal right now. Type it below, or use the microphone key on your keyboard." : NO_PACK);
       if (!d.text) return setError(li, d.peak < 0.01
         ? "The microphone sent silence. Check that no other app is using it, then try again."
         : "Didn't catch anything. Try again, a little closer to the phone.");

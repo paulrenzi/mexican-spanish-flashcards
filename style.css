@@ -283,6 +283,23 @@ body[data-mode="talk"] .wall { display: none; }
 .fresh { min-height: 44px; font-weight: 600; }
 .talk-top button:focus-visible { outline-color: #fff; }
 
+.pack-bar { flex: none; position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; padding: 8px var(--pad); text-align: left; background: var(--surface-2); color: var(--ink); font-weight: 600; font-size: .98rem; line-height: 1.2; }
+.pack-bar::after { content: ""; position: absolute; left: 0; bottom: 0; height: 4px; width: calc(var(--done, 0) * 100%); background: var(--you); }
+.pack-more { flex: none; font-weight: 800; color: var(--you-ink); font-variant-numeric: tabular-nums; }
+.pack { width: 100%; max-width: 560px; margin: auto auto 0; padding: 0; border: 0; border-radius: 22px 22px 0 0; background: var(--surface); color: var(--ink); overscroll-behavior: contain; }
+.pack::backdrop { background: rgba(12, 6, 18, .6); }
+.pack[open] { animation: rise .22s cubic-bezier(.2, .8, .3, 1); }
+.pack-in { padding: 14px var(--pad) calc(env(safe-area-inset-bottom) + 22px); }
+.pack-top { display: flex; align-items: center; justify-content: space-between; }
+.pack h2 { margin: 0; font-size: 1.7rem; font-weight: 800; letter-spacing: -.02em; }
+.pack p { margin: 8px 0 0; font-size: 1.1rem; line-height: 1.4; }
+.pack .pack-note { color: var(--muted); font-size: 1rem; margin-top: 12px; }
+.pack-prog { margin-top: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.pack-track { height: 12px; border-radius: 6px; background: var(--surface-2); overflow: hidden; margin-bottom: 8px; }
+.pack-fill { height: 100%; background: var(--you); }
+.pack-go { display: block; width: 100%; min-height: 58px; margin-top: 20px; border-radius: 14px; background: var(--you); color: #fff; font-size: 1.2rem; font-weight: 800; }
+.pack-rm { display: block; width: 100%; min-height: 48px; margin-top: 6px; color: var(--muted); font-weight: 600; }
+
 .turns { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
 .turns:empty { display: none; }
 .turn { padding: 18px var(--pad) 10px; background: var(--surface); border-bottom: 1px solid var(--line); animation: fade .16s ease-out; }
