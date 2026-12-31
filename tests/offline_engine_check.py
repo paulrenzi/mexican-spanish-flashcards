@@ -42,8 +42,12 @@ with sync_playwright() as pw:
     b = getattr(pw, B).launch_persistent_context(str(ROOT / "tests" / f".pack-{B}"), headless=True)
     p = b.new_page()
     p.goto(url); p.wait_for_function("window.oraleOffline && !['checking', 'loading'].includes(oraleOffline.status.state)", timeout=60000)
+    # With the service worker in charge, as on the live site: WebKit once stalled there and nowhere else.
+    p.evaluate("navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready)"); p.wait_for_timeout(1500); p.reload()
+    p.wait_for_function("window.oraleOffline && !['checking', 'loading'].includes(oraleOffline.status.state)", timeout=60000)
     if not p.evaluate("oraleOffline.ready()"):
-        print("downloading the pack..."); p.evaluate("void oraleOffline.download()"); p.wait_for_function("oraleOffline.status.state !== 'loading'", timeout=300000)
+        print("downloading the pack...", flush=True); t = time.time(); p.evaluate("void oraleOffline.download()"); p.wait_for_function("oraleOffline.status.state !== 'loading'", timeout=300000)
+        print(f"  took {time.time() - t:.0f} s", flush=True)
     p.wait_for_function("oraleOffline.status.got === oraleOffline.status.total", timeout=60000) # a changed engine is fetched in the background
     check(p.evaluate("oraleOffline.ready()"), f"the pack is here {p.evaluate('oraleOffline.status')}")
     if B == "chromium": # the service worker: the app itself has to open without signal
