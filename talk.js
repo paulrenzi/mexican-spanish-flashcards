@@ -56,6 +56,7 @@
     me = b.dataset.me;
     try { localStorage.setItem("orale:me", me); } catch {}
     paintMe();
+    dispatchEvent(new Event("orale:me")); // the voice changes too: sound.js, offline.js
   }));
   paintMe();
 
@@ -91,7 +92,7 @@
     const quiet = s.state === "ready" && s.voice !== "ready"; // translates, but cannot say it
     const busy = s.state === "loading" || (quiet && s.voice === "loading"), some = s.state === "partial" || (quiet && s.got > 0 && !busy);
     const line = quiet && busy ? ["Getting the voice, keep this open", got]
-      : quiet && !lost ? (some ? [s.error ? "Voice download stopped" : "Voice download paused", got] : chat ? null : ["Hear it without signal too", "Get the voice"])
+      : quiet && !lost ? (some ? [s.error ? "Voice download stopped" : "Voice download paused", got] : chat ? null : [s.stand ? `Without signal it's still a ${me === "m" ? "woman" : "man"}'s voice` : "Hear it without signal too", s.stand ? "Fix" : "Get the voice"])
       : s.state === "loading" ? ["Downloading, keep this open", got]
       : s.state === "partial" ? [s.error ? "Download stopped" : "Download paused", got]
       : s.state === "ready" ? (lost ? ["No signal. Translating on this phone", ""] : chat ? null : ["Ready to work without signal", ""])
@@ -104,7 +105,7 @@
       none: `Download the translator to this phone and Talk works with no signal: it hears both languages and translates them right here. It's ${mb(s.total)} MB, so use Wi-Fi.`,
       loading: "Keep Órale open until it finishes. If it gets cut off, it picks up where it stopped.",
       partial: s.error || "What you have is saved. It picks up where it stopped.",
-      ready: quiet ? s.error || `The translator is on this phone, but without its voice. Add it and Talk also says the Spanish out loud with no signal. It's ${mb(s.voiceSize)} MB, so use Wi-Fi.`
+      ready: quiet ? s.error || (s.stand ? `With no signal, Talk still speaks in a ${me === "m" ? "woman" : "man"}'s voice, the one this phone has.` : "The translator is on this phone, but without its voice. Add it and Talk also says the Spanish out loud with no signal.") + ` ${me === "m" ? "The man's" : "The woman's"} voice is ${mb(s.voiceSize)} MB, so use Wi-Fi.`
         : "It's on this phone. When there's no signal, or not enough, Talk switches to it by itself.",
       unsupported: "This browser won't let Órale store the translator. A private window can cause that.",
     }[s.state];

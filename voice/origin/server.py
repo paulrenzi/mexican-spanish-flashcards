@@ -3,7 +3,7 @@
 POST /stt?lang=es|en  body = the browser's own recording (mp4/webm/wav; ffmpeg decodes it)  ->  {"text": "...", "ms": 123}
 POST /translate  {"text": "...", "from": "en"|"es", "me": "m"|"f"|"", "ctx": [{"from","text","out"}]}  ->  {"text": "...", "ms": 1234}
                  me = the app owner's gender, ctx = the last few turns (prompt.py builds the request)
-POST /tts  {"text": Spanish}  ->  audio/mpeg (speech.py: Piper on this CPU, free, no quota)
+POST /tts  {"text": Spanish, "me": "m"|"f"|""}  ->  audio/mpeg in that voice (speech.py: Piper on this CPU, free, no quota)
 POST /played  {"ok", "why", "src", ...}  ->  {} ; only logged: did the speaker button really make a sound on that phone?
 Header X-Origin-Secret must match ORIGIN_SECRET. Only the Cloudflare Worker knows it.
 
@@ -102,7 +102,7 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             return self.reply(400, {"error": "bad json"})
         if path == "/tts":
-            return self.tts(text)
+            return self.tts(text, me)
         if src not in SYS or not text or len(text) > MAX_CHARS:
             return self.reply(400, {"error": f"need text (1-{MAX_CHARS} chars) and from en|es"})
         if not SLOTS.acquire(timeout=20):
@@ -119,17 +119,17 @@ class H(BaseHTTPRequestHandler):
         self.log_message("%s %d chars ctx %d %d ms%s", src, len(text), len(ctx) if isinstance(ctx, list) else 0, ms, "" if warm else " cold")
         self.reply(200, {"text": out, "ms": ms})
 
-    def tts(self, text):
+    def tts(self, text, me):
         if not text or len(text) > MAX_SPOKEN:
             return self.reply(400, {"error": f"need text (1-{MAX_SPOKEN} chars)"})
         t = time.time()
         try:
-            a = samples(text)
+            a = samples(text, me)
             b = mp3(a)
         except Exception as e:
             self.log_message("tts failed: %s", e)
             return self.reply(502, {"error": "tts_failed"})
-        self.log_message("tts %d chars %.1f s %d ms", len(text), a.size / 22050, (time.time() - t) * 1000)
+        self.log_message("tts %s %d chars %.1f s %d ms", "m" if me == "m" else "f", len(text), a.size / 22050, (time.time() - t) * 1000)
         self.send(200, "audio/mpeg", b)
 
     def stt(self, query):

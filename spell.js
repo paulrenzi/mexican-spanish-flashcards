@@ -16,7 +16,9 @@
   const digits = (s) => [...s].map((d) => ONES[+d]).join(" ");
   const minutes = (m) => (!+m ? "" : +m === 30 ? " y media" : +m === 15 ? " y cuarto" : " " + (m[0] === "0" ? "cero " : "") + words(+m));
   const SHORT = { "sr.": "señor", "sra.": "señora", "srta.": "señorita", "dr.": "doctor", "dra.": "doctora", "ud.": "usted", "uds.": "ustedes", "av.": "avenida", "c.p.": "código postal", "etc.": "etcétera", "a.m.": "de la mañana", "p.m.": "de la tarde", "núm.": "número", km: "kilómetros", kg: "kilos", ml: "mililitros", mg: "miligramos", cm: "centímetros", mm: "milímetros", "wi-fi": "guaifai", wifi: "guaifai", whatsapp: "guatsap", ok: "okey" };
-  window.oraleSpell = (t) => t.normalize("NFC").replace(/\s*\([^)]*\)/g, "").replace(/…|\.\.\./g, " ").replace(/\s\/\s/g, ", ")
+  // me: "m" or "f" says only that half of "perdido / perdida"; without it, both are said.
+  const own = (t, me) => (me ? t.replace(/(\p{L}+)o\s\/\s\1a(?!\p{L})/giu, (_, stem) => stem + (me === "m" ? "o" : "a")) : t);
+  window.oraleSpell = (t, me) => own(t.normalize("NFC"), me).replace(/\s*\([^)]*\)/g, "").replace(/…|\.\.\./g, " ").replace(/\s\/\s/g, ", ")
     .replace(/(?<![\p{L}])(a\.m\.|p\.m\.|c\.p\.|sr\.|sra\.|srta\.|dr\.|dra\.|uds?\.|av\.|etc\.|núm\.|km|kg|ml|mg|cm|mm|wi-fi|wifi|whatsapp|ok)(?![\p{L}])/giu, (m) => SHORT[m.toLowerCase()])
     .replace(/(\d)[, ](?=\d{3}(?!\d))/g, "$1")
     .replace(/\b1\/2\b(?=\s+\p{L}+a\b)/gu, "media").replace(/\b1\/2\b/g, "medio")

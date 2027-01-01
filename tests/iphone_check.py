@@ -46,11 +46,11 @@ try:
         def page(scheme="light", book=False):
             c = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, color_scheme=scheme, service_workers="block")
             p = c.new_page(); p.errs = []; p.on("pageerror", lambda e: p.errs.append(str(e))); p.add_init_script(PHONE)
-            p.net = {"tts": 200, "asked": [], "log": []}
+            p.net = {"tts": 200, "asked": [], "who": [], "log": []}
             def api(r):
                 path, body = r.request.url.rsplit("/", 1)[1], r.request.post_data
                 if path == "tts":
-                    p.net["asked"].append(json.loads(body)["text"])
+                    p.net["asked"].append(json.loads(body)["text"]); p.net["who"].append(json.loads(body)["me"])
                     return r.fulfill(status=200, content_type="audio/mpeg", body=b"x" * 9000) if p.net["tts"] == 200 else r.fulfill(status=502, content_type="application/json", body='{"error":"tts_failed"}')
                 if path == "played": p.net["log"].append(json.loads(body)); return r.fulfill(status=200, content_type="application/json", body="{}")
                 r.fulfill(status=200, content_type="application/json", body='{"text":"¿Esto es una toronja?"}')
@@ -96,10 +96,22 @@ try:
         check("voice server" in p.inner_text("#toast"), f"a server problem is named ({p.inner_text('#toast')})"); check(not p.errs, f"no JS errors {p.errs}"); c.close()
 
         c, p = page(book=True)
-        try: p.wait_for_function("window.oraleBook > 900", timeout=30000); got = p.evaluate("oraleBook")
+        try: p.wait_for_function("window.oraleBook('f') > 900", timeout=30000); got = p.evaluate("oraleBook('f')")
         except Exception: got = 0
         check(got > 900, f"the phrasebook's recordings arrive by themselves ({got})")
         p.route("**/*", lambda r: r.abort()); p.click("[data-say]:not(.word)"); is_(p, "[data-say]:not(.word)", "playing"); check(not p.net["asked"], "then phrases play with no signal and no server"); c.close()
+
+        # Man or woman, picked in Talk, is also whose voice speaks: on both screens, in the recordings and from the server.
+        c, p = page(book=True); loads = []; p.on("request", lambda r: loads.append(r.url) if "/audio/" in r.url else None)
+        LINE = "[data-say]:not(.word)"; played = lambda: p.evaluate("__played.at(-1).size"); p.wait_for_function("oraleBook('f') > 900", timeout=30000)
+        p.click(LINE); is_(p, LINE, "playing"); f1 = played(); p.click(LINE); f_only = p.evaluate("oraleBook('m')") == 0
+        p.click(".mode[data-mode=talk]"); p.click("[data-me=m]"); p.wait_for_function("oraleBook('m') > 900", timeout=30000); check(f_only and len([u for u in loads if "-m.bin" in u]) == 1, "the man's recordings are fetched when man is picked, not before")
+        p.click(".mode[data-mode=list]"); p.click(LINE); is_(p, LINE, "playing"); m1 = played(); p.click(LINE); check(m1 != f1, f"picked man: the same phrase is a different recording ({f1} -> {m1} bytes)")
+        p.evaluate("oraleSay('Una frase nueva.')"); p.wait_for_timeout(900); p.click(".mode[data-mode=talk]"); p.click("[data-me=f]"); p.evaluate("oraleSay('Una frase nueva.')"); p.wait_for_timeout(900)
+        check(p.net["who"] == ["m", "f"], f"a new line is asked for in the picked voice, and again after changing it ({p.net['who']})")
+        p.click(".mode[data-mode=list]"); p.click(LINE); is_(p, LINE, "playing"); check(played() == f1, "picked woman: her recording again"); p.click(LINE)
+        check(p.evaluate("['m', 'f', ''].map(w => oraleSpell('Estoy perdido / perdida', w))") == ["Estoy perdido", "Estoy perdida", "Estoy perdido, perdida"], "he says perdido, she says perdida")
+        p.evaluate("localStorage.setItem('orale:me', 'm')"); p.reload(); p.wait_for_function("window.oraleBook?.('m') > 900", timeout=30000); check(p.evaluate("oraleBook('f')") == 0, "opened again, it is still his voice, from the phone"); check(not p.errs, f"no JS errors {p.errs}"); c.close()
 
         # The blur reached 84px down on the 844px iPhone (47 of status bar + 37). There is no status bar here, so set it.
         INSET = ".app { --top: 84px !important; }"

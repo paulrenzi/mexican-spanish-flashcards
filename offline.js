@@ -3,30 +3,36 @@
 import { FILES } from "./offline/pack.js";
 import * as disk from "./offline/store.js";
 
-const TOTAL = FILES.reduce((s, f) => s + f.size, 0);
 const ALL = FILES.flatMap((f) => f.sha.map((sha, i) => ({ f, i, sha, size: Math.min(f.part, f.size - i * f.part) })));
 const store = { get: (k) => { try { return localStorage.getItem("orale:" + k); } catch { return null; } },
   set: (k, v) => { try { v == null ? localStorage.removeItem("orale:" + k) : localStorage.setItem("orale:" + k, v); } catch {} } };
 
-const size = (parts) => parts.reduce((s, p) => s + p.size, 0), VOICE = size(ALL.filter((p) => p.f.voice));
+const size = (parts) => parts.reduce((s, p) => s + p.size, 0);
+// A file's voice is "m", "f" or "any" (both need it). Only the picked one is downloaded; one that is already here stays, as a stand-in.
+const who = () => (store.get("me") === "m" ? "m" : "f"), otherOf = (w) => (w === "m" ? "f" : "m");
+const needs = (w) => (p) => !p.f.voice || p.f.voice === "any" || p.f.voice === w;
 // state is the translator's. The voice came later, so it has its own: a pack without it still works, silently.
-const S = { state: "checking", voice: "none", got: 0, total: TOTAL, voiceSize: VOICE, error: "", speech: true };
+const S = { state: "checking", voice: "none", stand: false, got: 0, total: size(ALL.filter(needs(who()))), voiceSize: 0, error: "", speech: true };
 const listeners = new Set();
 const tell = () => listeners.forEach((fn) => fn(S));
 
-async function missing() {
+async function missing(w = who()) {
   const have = new Set(await disk.keys());
-  return ALL.filter((p) => !have.has(p.sha));
+  return ALL.filter((p) => needs(w)(p) && !have.has(p.sha));
 }
-let sayable = false; // the voice needs the engine that came with it
+let speaker = ""; // whose voice can speak from this phone; it needs the engine that came with it
 async function count() {
-  const m = await missing(), core = m.filter((p) => !p.f.voice), left = size(core), voice = size(m) - left;
-  S.state = !left ? "ready" : TOTAL - left - voice ? "partial" : "none";
+  const w = who(), all = size(ALL.filter(needs(w))), m = await missing(w), core = m.filter((p) => !p.f.voice), left = size(core), voice = size(m) - left;
+  const stand = !(await missing(otherOf(w))).some((p) => p.f.voice);
+  const whole = size(ALL.filter((p) => p.f.voice && needs(w)(p) && !(stand && p.f.voice === "any")));
+  S.state = !left ? "ready" : all - left - voice ? "partial" : "none";
   // An app update can change the engine and leave the models alone: keep using the old one while the new one is fetched.
   if (left && core.every((p) => p.f.name === "engine.js") && (await oldEngine())) S.state = "ready";
   S.voice = voice ? "none" : "ready";
-  sayable = !voice && !left;
-  [S.got, S.total] = S.state === "ready" ? [VOICE - voice, VOICE] : [TOTAL - left - voice, TOTAL];
+  S.stand = !!voice && stand;
+  S.voiceSize = whole;
+  speaker = left ? "" : !voice ? w : stand ? otherOf(w) : "";
+  [S.got, S.total] = S.state === "ready" ? [whole - voice, whole] : [all - left - voice, all];
   return left;
 }
 async function check() {
@@ -50,9 +56,11 @@ async function fetchPart(p, signal) {
   await disk.put(p.sha, b);
 }
 
-let job = null;
-async function download(voice = true) { // voice = false: only what the translator itself is missing
-  if (job) return;
+let job = null, running = null;
+function download(voice = true) { // voice = false: only what the translator itself is missing
+  return (running ??= Object.assign(fetchAll(voice).finally(() => (running = null)), { voice }));
+}
+async function fetchAll(voice) {
   job = new AbortController();
   const quiet = S.state === "ready" && !voice;
   if (S.state !== "ready") S.state = "loading"; else if (voice) S.voice = "loading";
@@ -96,6 +104,14 @@ async function download(voice = true) { // voice = false: only what the translat
   tell();
 }
 const pause = () => job?.abort();
+// Man or woman changed: count again for that voice, and point a download that is running at it.
+addEventListener("orale:me", async () => {
+  const was = running;
+  pause();
+  await was;
+  await check();
+  if (was) download(was.voice);
+});
 async function remove() {
   pause();
   stopEngine();
@@ -209,13 +225,14 @@ window.oraleOffline = {
   get status() { return S; },
   ready: () => S.state === "ready",
   canHear: () => S.state === "ready" && S.speech,
-  canSay: () => S.state === "ready" && sayable,
+  canSay: () => S.state === "ready" && !!speaker,
+  speaker: () => speaker,
   onchange(fn) { listeners.add(fn); fn(S); },
   download, pause, remove, capture, retrySpeech,
-  warm: async (froms) => { for (const w of [...(S.speech ? ["stt"] : []), ...froms, ...(sayable ? ["voice"] : [])].slice(0, tight ? 1 : 9)) await use(w).catch(() => {}); },
+  warm: async (froms) => { for (const w of [...(S.speech ? ["stt"] : []), ...froms, ...(speaker ? ["voice-" + speaker] : [])].slice(0, tight ? 1 : 9)) await use(w).catch(() => {}); },
   stt: (audio, lang) => use("stt", { op: "stt", audio, lang }, [audio.buffer]),
   mt: (text, from, me) => use(from, { op: "mt", text, from, me }),
-  say: (text) => use("voice", { op: "say", text }),
+  say: (text) => use("voice-" + speaker, { op: "say", text, who: speaker }),
 };
 dispatchEvent(new Event("orale:pack"));
 check();

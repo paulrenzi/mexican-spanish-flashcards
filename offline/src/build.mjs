@@ -9,7 +9,9 @@ import { stub } from "./stub.mjs";
 const PART = 8 * 1024 * 1024, HF = "https://huggingface.co/";
 const CANARY = "istupakov/canary-180m-flash-onnx/resolve/ff367fd5fdee8c217714dbbdae89122874aab97a/";
 const MT = [["opus-mt-en-es", "4b002a4c7edd54a7ced58877258b87f7efd3f892"], ["opus-mt-es-en", "eadfd7c658a9d8929ac3b8e996b68a68e2c7d480"]];
-const VOICE = "rhasspy/piper-voices/resolve/8d2c956a41f53fda9e69322732b123196795ab29/es/es_MX/claude/high/es_MX-claude-high.onnx";
+// One voice for each answer to "I'm a man / woman". Hers keeps the plain name: phones have it under that name already.
+const PIPERS = "rhasspy/piper-voices/resolve/8d2c956a41f53fda9e69322732b123196795ab29/es/";
+const VOICES = { f: ["voice", PIPERS + "es_MX/claude/high/es_MX-claude-high.onnx"], m: ["voice-m", PIPERS + "es_ES/sharvard/medium/es_ES-sharvard-medium.onnx"] };
 const remote = [
   ["canary/encoder.onnx", CANARY + "encoder-model.int8.onnx"],
   ["canary/decoder.onnx", CANARY + "decoder-model.int8.onnx"],
@@ -55,14 +57,22 @@ const PW = "node_modules/@diffusionstudio/piper-wasm/build/piper_phonemize";
   if (files.length !== 7) throw new Error("piper-wasm's Spanish files have moved");
   writeFileSync("piper.gen.cjs", js.replace(listed, JSON.stringify({ files, remote_package_size: at })));
   writeFileSync("../sounds.bin", Buffer.concat([readFileSync(PW + ".wasm"), ...keep]));
-  const { espeak, phoneme_id_map } = JSON.parse(await fetched("voice/config.json", VOICE + ".json"));
-  writeFileSync("piper.gen.json", JSON.stringify({ wasm: statSync(PW + ".wasm").size, config: { espeak, phoneme_id_map } }));
+  const conf = {}, joins = {};
+  for (const [w, [name, path]] of Object.entries(VOICES)) conf[w] = JSON.parse(await fetched(name + "/config.json", path + ".json"));
+  const { espeak, phoneme_id_map } = conf.f; // es-419, Latin America, for both: his own file says Spain
+  for (const [w, c] of Object.entries(conf)) {
+    if (Object.entries(phoneme_id_map).some(([k, v]) => c.phoneme_id_map[k]?.[0] !== v[0])) throw new Error("the voices number their sounds differently");
+    joins[w] = (c.vowel_clusters ?? []).map(([a, b]) => [a, b, a + b].map((k) => c.phoneme_id_map[k][0]));
+  }
+  writeFileSync("piper.gen.json", JSON.stringify({ wasm: statSync(PW + ".wasm").size, joins, config: { espeak, phoneme_id_map } }));
 }
 // The voice came after the rest, so it is marked: a phone that has the pack without it still works, and is offered the voice.
-const voice = await fetched("voice/voice.onnx", VOICE);
-writeFileSync("../voice-stub.bin", stub(voice).data);
-files.push(...[entry("sounds.bin", "offline/sounds.bin", readFileSync("../sounds.bin")), entry("voice-stub.bin", "offline/voice-stub.bin", readFileSync("../voice-stub.bin")),
-  entry("voice.onnx", HF + VOICE, voice)].map((f) => ({ ...f, voice: true })));
+files.push({ ...entry("sounds.bin", "offline/sounds.bin", readFileSync("../sounds.bin")), voice: "any" });
+for (const [w, [name, path]] of Object.entries(VOICES)) {
+  const data = await fetched(name + "/voice.onnx", path), s = stub(data).data;
+  writeFileSync(`../${name}-stub.bin`, s);
+  files.push(...[entry(name + "-stub.bin", `offline/${name}-stub.bin`, s), entry(name + ".onnx", HF + path, data)].map((f) => ({ ...f, voice: w })));
+}
 // One file for all six stubs: name, where it starts, how long it is.
 let at = 0;
 const index = Object.fromEntries(stubs.map(([name, { data }]) => { const r = [name, [at, data.length]]; at += data.length; return r; }));

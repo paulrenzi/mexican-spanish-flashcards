@@ -50,10 +50,13 @@ with sync_playwright() as pw:
     if not p.evaluate("oraleOffline.ready()"):
         print("downloading the pack...", flush=True); t = time.time(); p.evaluate("void oraleOffline.download()"); p.wait_for_function("oraleOffline.status.state !== 'loading'", timeout=300000)
         print(f"  took {time.time() - t:.0f} s", flush=True)
-    if not p.evaluate("oraleOffline.canSay()"): # a pack from before the voice, or a changed engine
-        print(f"adding the voice... {p.evaluate('oraleOffline.status')}", flush=True); p.wait_for_function("oraleOffline.status.state === 'ready'"); p.wait_for_timeout(3000)
-        p.evaluate("void oraleOffline.download()"); p.wait_for_function("oraleOffline.status.voice !== 'loading'", timeout=200000)
-    check(p.evaluate("oraleOffline.canSay()"), "the voice is here")
+    PICK = "(w) => { localStorage.setItem('orale:me', w); dispatchEvent(new Event('orale:me')); }"
+    for who in "fm": # each voice is its own download
+        p.evaluate(PICK, who); p.wait_for_timeout(1500); p.wait_for_function("oraleOffline.status.state === 'ready'")
+        if p.evaluate("oraleOffline.speaker()") != who:
+            print(f"adding voice {who}... {p.evaluate('oraleOffline.status')}", flush=True); p.wait_for_timeout(3000)
+            p.evaluate("void oraleOffline.download()"); p.wait_for_function("oraleOffline.status.voice !== 'loading'", timeout=200000)
+        check(p.evaluate("oraleOffline.speaker()") == who, f"voice {who} is here")
     check(p.evaluate("oraleOffline.ready()"), f"the pack is here {p.evaluate('oraleOffline.status')}")
     if B == "chromium": # the service worker: the app itself has to open without signal
         p.evaluate("""async () => { const r = await navigator.serviceWorker.register('sw.js'); await r.update(); const w = r.installing || r.waiting || r.active;
@@ -75,12 +78,18 @@ with sync_playwright() as pw:
         w = wave.open(str(ROOT / "tests" / "clips" / f"{name}.wav"))
         ms, got = p.evaluate(CALL, ["stt", base64.b64encode(w.readframes(w.getnframes())).decode(), "en"])
         check(want.lower() in got.lower(), f"heard: {got}  [{w.getnframes() / 16000:.1f} s of sound in {ms} ms]")
-    for text in SAY: # the offline ear checks the offline mouth
-        ms, sec, got = p.evaluate("""async (t) => { const t0 = performance.now(), w = await oraleOffline.say(oraleSpell(t)), ms = performance.now() - t0, x = new Int16Array(w, 44), n = Math.floor(x.length * 16000 / 22050), a = new Float32Array(n);
+    pitch = {"f": [], "m": []}
+    for who, text in [("m", t) for t in SAY] + [("f", t) for t in SAY] + [("m", SAY[0])]: # the offline ear checks the offline mouth
+        if p.evaluate("oraleOffline.speaker()") != who: p.evaluate(PICK, who); p.wait_for_function("(w) => oraleOffline.speaker() === w", arg=who)
+        ms, sec, got, hz = p.evaluate("""async (t) => { const t0 = performance.now(), w = await oraleOffline.say(oraleSpell(t)), ms = performance.now() - t0, x = new Int16Array(w, 44), n = Math.floor(x.length * 16000 / 22050), a = new Float32Array(n);
           for (let i = 0; i < n; i++) { const at = i * 22050 / 16000, j = Math.floor(at); a[i] = ((x[j] || 0) * (1 - at + j) + (x[j + 1] || 0) * (at - j)) / 32768; }
-          return [Math.round(ms), x.length / 22050, await oraleOffline.stt(a, 'es')]; }""", text)
+          const hz = []; for (let at = 0; at + 1400 < x.length; at += 2205) { let top = 0, lag = 0, self = 0; for (let i = 0; i < 1000; i++) self += x[at + i] ** 2; if (self < 1000 * 1500 ** 2) continue;
+            for (let k = 70; k < 340; k++) { let s = 0; for (let i = 0; i < 1000; i++) s += x[at + i] * x[at + i + k]; if (s > top) { top = s; lag = k; } } if (top > self / 2) hz.push(22050 / lag); }
+          return [Math.round(ms), x.length / 22050, await oraleOffline.stt(a, 'es'), hz.sort((a, b) => a - b)[hz.length >> 1] || 0]; }""", text)
+        pitch[who].append(hz)
         want, have = plain(p.evaluate("(t) => oraleSpell(t)", text)), plain(got)
-        check(difflib.SequenceMatcher(None, want, have).ratio() > .85, f"said {text!r}, heard {got!r}  [{sec:.1f} s of sound in {ms} ms]")
+        check(difflib.SequenceMatcher(None, want, have).ratio() > .85, f"{who} said {text!r}, heard {got!r}  [{hz:.0f} Hz, {sec:.1f} s of sound in {ms} ms]")
+    mid = {w: sorted(h)[len(h) // 2] for w, h in pitch.items()}; check(mid["m"] < 150 < mid["f"], f"he speaks low and she speaks high ({mid['m']:.0f} and {mid['f']:.0f} Hz)")
     if reqs is not None: check(not reqs, f"nothing asked for the network {reqs[:3]}")
     b.close()
 print("\nALL PASS" if not fails else f"\n{len(fails)} FAILED")

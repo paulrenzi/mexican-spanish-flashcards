@@ -22,12 +22,13 @@ def check(cond, msg):
 FAKE_ENGINE = """self.onmessage = ({ data }) => { const { id, op } = data;
   if (op === 'stt') { let p = 0; for (const x of data.audio) p = Math.max(p, Math.abs(x)); self.postMessage({ id, ok: `heard ${data.lang} ${(data.audio.length / 16000).toFixed(0)}s ${p > .01 ? 'sound' : 'silence'}` }); }
   else if (op === 'mt') self.postMessage(data.text.includes('BREAK') ? { id, error: 'boom' } : { id, ok: `[${data.from}${data.me || ''}] ${data.text}` });
-  else if (op === 'say') { const n = 22050, b = new DataView(new ArrayBuffer(44 + n * 2)), w = (at, t) => [...t].forEach((c, i) => b.setUint8(at + i, c.charCodeAt(0)));
+  else if (op === 'say') { const n = data.who === 'm' ? 11025 : 22050, b = new DataView(new ArrayBuffer(44 + n * 2)), w = (at, t) => [...t].forEach((c, i) => b.setUint8(at + i, c.charCodeAt(0)));
     w(0, 'RIFF'); b.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, n, true); b.setUint32(28, n * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, 'data'); b.setUint32(40, n * 2, true);
     self.postMessage({ id, ok: b.buffer }); }
   else self.postMessage({ id, ok: null }); };"""
+# voice: "" no voice, or "f" or "m".
 FILL = """async ([code, voice]) => { const { FILES } = await import('./offline/pack.js'), disk = await import('./offline/store.js');
-  for (const f of FILES) if (voice || !f.voice) for (const sha of f.sha) await disk.put(sha, f.name === 'engine.js' ? new TextEncoder().encode(code).buffer : new ArrayBuffer(1)); }"""
+  for (const f of FILES) if (!f.voice || (voice && ['any', voice].includes(f.voice))) for (const sha of f.sha) await disk.put(sha, f.name === 'engine.js' ? new TextEncoder().encode(code).buffer : new ArrayBuffer(1)); }"""
 
 try:
     with sync_playwright() as pw:
@@ -79,7 +80,7 @@ try:
 
         # ---- pack on board ----
         c, p = page()
-        p.evaluate(FILL, [FAKE_ENGINE, True]); p.reload(); p.wait_for_function("window.oraleOffline?.ready()"); p.click(".mode[data-mode=talk]")
+        p.evaluate(FILL, [FAKE_ENGINE, "f"]); p.reload(); p.wait_for_function("window.oraleOffline?.ready()"); p.click(".mode[data-mode=talk]")
         check(p.inner_text("#packBar").strip() == "Ready to work without signal", "with the pack, Talk says it is ready")
         out, src, _ = say(p, "The pump is making a noise")
         check(out == "from the server" and src == "Translated by Claude", "with signal Claude still does it")
@@ -124,7 +125,7 @@ try:
 
         # ---- a phone that got the pack before the voice existed ----
         c, p = page()
-        p.evaluate(FILL, [FAKE_ENGINE, False])
+        p.evaluate(FILL, [FAKE_ENGINE, ""])
         p.evaluate("""async (code) => { const { FILES } = await import('./offline/pack.js'), d = await import('./offline/store.js'); await d.del(FILES.find(f => f.name === 'engine.js').sha[0]);
           await d.put('old', new TextEncoder().encode(code).buffer); localStorage.setItem('orale:engine', 'old'); }""", FAKE_ENGINE)
         slow = []; p.route("**/offline/engine.js", lambda r: slow.append(r))
@@ -137,6 +138,14 @@ try:
         held = []; p.route("**/huggingface.co/**", lambda r: held.append(r)); p.click("#packGo"); p.wait_for_function("oraleOffline.status.voice === 'loading' && oraleOffline.status.got > 1e6")
         check(p.evaluate("oraleOffline.ready()") and p.inner_text("#packGo") == "Pause", "the translator stays on while the voice comes"); p.screenshot(path=str(OUT / "27-voice-loading.png"))
         p.click("#packGo"); p.wait_for_function("oraleOffline.status.voice === 'none'"); check(p.evaluate("oraleOffline.ready()") and p.inner_text("#packGo") == "Carry on", "paused, nothing is lost")
+        # ---- it has her voice, and then man is picked ----
+        p.unroute("**/huggingface.co/**"); p.evaluate(FILL, [FAKE_ENGINE, "f"]); p.evaluate("document.querySelector('#pack').close()"); p.reload(); p.wait_for_function("window.oraleOffline?.canSay()"); p.click(".mode[data-mode=talk]")
+        SIZE = "async (t) => (await oraleOffline.say(t)).byteLength"; her = p.evaluate(SIZE, "Hola"); check(p.evaluate("oraleOffline.speaker()") == "f", "nobody picked: her voice")
+        p.click("[data-me=m]"); p.wait_for_function("oraleOffline.status.stand"); got = p.inner_text("#packBar")
+        check("still a woman's voice" in got and p.evaluate(SIZE, "Hola") == her, f"picked man: until his voice is here hers stands in, and the app says so ({got!r})"); p.screenshot(path=str(OUT / "28-his-voice-offer.png"))
+        p.click("#packBar"); check(p.inner_text("#packGo") == "Get the voice, 78 MB", f"his voice alone is offered ({p.inner_text('#packGo')})"); p.wait_for_timeout(300); p.screenshot(path=str(OUT / "29-his-voice-sheet.png")); p.click("#packX")
+        p.evaluate(FILL, [FAKE_ENGINE, "m"]); p.click("[data-me=f]"); p.click("[data-me=m]"); p.wait_for_function("oraleOffline.speaker() === 'm'"); him = p.evaluate(SIZE, "Hola")
+        p.click("[data-me=f]"); p.wait_for_function("oraleOffline.speaker() === 'f'"); check(him != her and p.evaluate(SIZE, "Hola") == her, "with both on the phone, each speaks when picked")
         check(not p.errs, f"no JS errors {p.errs}"); p.unroute_all(behavior="ignoreErrors"); c.close()
 
         # ---- half downloaded, dark, narrow ----

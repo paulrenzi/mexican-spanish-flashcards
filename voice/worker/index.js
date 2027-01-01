@@ -1,7 +1,7 @@
 // mx-voice: the public half of voice dictation.
 //   POST /stt?lang=es|en   body = the browser's own recording (the origin decodes it) -> {text}
 //   POST /translate        {"text", "from": "en"|"es", "me": "m"|"f"|"", "ctx": [{from,text,out}]} -> {text, ms}
-//   POST /tts              {"text"}: Spanish, numbers written out -> audio/mpeg
+//   POST /tts              {"text", "me"}: Spanish, numbers written out -> audio/mpeg, in a man's voice if me is "m"
 //   POST /played           {"ok", "why", ...}: did the speaker button make a sound? Only logged.
 // All forward to the claude-dev origin with the shared secret, over the ORIGIN binding (Workers VPC -> Cloudflare Tunnel
 // mx-voice-origin -> 127.0.0.1:8791; the origin has no public hostname): /stt runs Parakeet on its CPU (free, no quota),

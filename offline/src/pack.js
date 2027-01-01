@@ -223,7 +223,7 @@ export const FILES = [
   "sha": [
    "34df1ac98fae83a67ee727a264da2bce1eb654ac0e7685fc2266146ed3e0b6f8"
   ],
-  "voice": true
+  "voice": "any"
  },
  {
   "name": "voice-stub.bin",
@@ -233,7 +233,7 @@ export const FILES = [
   "sha": [
    "b4b99d973b75cd414eb97a416b5468314532c7aedcee4ff6e801d75c39aea912"
   ],
-  "voice": true
+  "voice": "f"
  },
  {
   "name": "voice.onnx",
@@ -250,6 +250,35 @@ export const FILES = [
    "a130d58dc55629ae2f0b538bd717e60c9fbce42b21f45e4d66cb9b03aef2c9a1",
    "5b213fe1d813452bd09b2a9008daf84c5bc59cb7fd787035a543f0240894955d"
   ],
-  "voice": true
+  "voice": "f"
+ },
+ {
+  "name": "voice-m-stub.bin",
+  "url": "offline/voice-m-stub.bin",
+  "size": 749234,
+  "part": 8388608,
+  "sha": [
+   "04eae9ab9685163fed0f88b4a48dd3032a198d1f96ec921988b9dd243844eaf5"
+  ],
+  "voice": "m"
+ },
+ {
+  "name": "voice-m.onnx",
+  "url": "https://huggingface.co/rhasspy/piper-voices/resolve/8d2c956a41f53fda9e69322732b123196795ab29/es/es_ES/sharvard/medium/es_ES-sharvard-medium.onnx",
+  "size": 76753841,
+  "part": 8388608,
+  "sha": [
+   "85a5dc803508f6ab41b4c1ace742666ed909b695b7b82f0c10cdb5183a90473c",
+   "a4c76150a7818d28f2cdd03b2725a69607cf7a38b190c535168517005043d465",
+   "b7e41d1a311b44d98bfec710c3d13201f53ae08919b8e38271ee3b0246cdb8d7",
+   "15632b293380736082f9c82d8dc199ad2be69393af58edf36daefe49e6f94312",
+   "7f01130f5cbb874d9204e7fae7c65361159157c6479d7d57f50a09d1d3af4fda",
+   "c57143dbdd00f0d2003a60ccd46c445c27d34c7d6164e1b9f59cd20fce6ff7fc",
+   "6a3c96c00dbe4b9d69c205bba706e4f0b9d79ddc4cbae04e15f091cb22c1c534",
+   "370632e9d8b26d881c07d4ac9a2f91be0f5cc4c8ff1b7a15f051d9a86bfb8892",
+   "3a25b3f0e4f6e9ffab661365438c8dad11819d3fb7488a1cc2eeebcc50fc3d74",
+   "add81df4d32acb83b4758a9eb637a077c3f734e42880b5d6079fe4df62086813"
+  ],
+  "voice": "m"
  }
 ];

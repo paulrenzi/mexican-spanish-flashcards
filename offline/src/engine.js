@@ -110,26 +110,47 @@ async function translate(text, from, me) {
 
 // ---------- Spanish out loud: spelling -> sounds (espeak-ng, by way of piper-wasm) -> voice. Same voice and settings as the server's ----------
 const RATE = 22050;
-let voice = null;
-const loadVoice = () => (voice ??= (async () => {
-  await start();
-  const sounds = await bytes("sounds.bin"), data = await bytes("voice.onnx");
-  const run = await create(await bytes("voice-stub.bin"), { ...SESSION, externalData: [{ path: "w", data }] });
-  drop(data.buffer);
-  return { run, wasm: sounds.slice(0, PIPER.wasm), spanish: sounds.slice(PIPER.wasm) };
-})());
+// scales: variation, pace, variation of the rhythm. The same numbers as VOICES in voice/origin/speech.py. One voice is held at a time.
+const VOICES = { f: { file: "voice", scales: [0.667, 1.1, 0.8] }, m: { file: "voice-m", scales: [0.5, 1.25, 0.333], speaker: 0 } };
+let voice = null, held = "";
+function loadVoice(who) {
+  if (held === who && voice) return voice;
+  const before = voice, { file } = VOICES[who];
+  held = who;
+  return (voice = (async () => {
+    (await before?.catch(() => {}))?.run.release();
+    await start();
+    const sounds = await bytes("sounds.bin"), data = await bytes(file + ".onnx");
+    const run = await create(await bytes(file + "-stub.bin"), { ...SESSION, externalData: [{ path: "w", data }] });
+    drop(data.buffer);
+    return { ...VOICES[who], joins: PIPER.joins[who], run, wasm: await WebAssembly.compile(sounds.slice(0, PIPER.wasm)), spanish: sounds.slice(PIPER.wasm) };
+  })());
+}
 async function soundIds(v, text) { // piper-wasm forgets where its data is after one line, so each line gets a fresh one (3 ms)
   let out = "";
-  const m = await createPiper({ wasmBinary: v.wasm, getPreloadedPackage: () => v.spanish.slice().buffer, locateFile: (f) => f, print: (l) => (out += l), printErr: () => {} });
+  const m = await new Promise((ok, no) => createPiper({ instantiateWasm: (imports, done) => { WebAssembly.instantiate(v.wasm, imports).then(done).catch(no); return {}; }, getPreloadedPackage: () => v.spanish.slice().buffer, locateFile: (f) => f, print: (l) => (out += l), printErr: () => {} }).then(ok, no));
   m.FS.writeFile("/voice.json", JSON.stringify(PIPER.config));
   m.callMain(["-l", PIPER.config.espeak.voice, "-c", "/voice.json", "--input", JSON.stringify([{ text }]), "--espeak_data", "/espeak-ng-data"]);
-  return JSON.parse(out).phoneme_ids;
+  return join(JSON.parse(out).phoneme_ids, v.joins);
 }
-async function say(text) {
-  const v = await loadVoice(), parts = [new Float32Array(RATE * 0.12)];
+// His voice has one sound for each diphthong ("hay", "seis"), where piper-wasm writes two. Ids come with a 0 after each.
+function join(ids, joins) {
+  const out = [];
+  for (let i = 0; i < ids.length; i++) {
+    const j = joins.find(([a, b]) => ids[i] === a && ids[i + 1] === 0 && ids[i + 2] === b);
+    out.push(j ? j[2] : ids[i]);
+    if (j) i += 2;
+  }
+  return out;
+}
+async function say(text, who) {
+  const v = await loadVoice(who), parts = [new Float32Array(RATE * 0.12)];
+  // Playwright's WebKit on Windows stops piper-wasm now and then ("Out of bounds memory access"); WebKit on ARM never did in 2,400 lines. Saying it again works.
+  const sounds = async (s) => { for (let tries = 1; ; tries++) try { return await soundIds(v, s); } catch (e) { console.warn("piper-wasm:", e.message); if (tries === 4) throw e; } };
   for (const s of text.split(/(?<=[.?!])\s+/).filter((x) => /[\p{L}\d]/u.test(x))) {
-    const ids = await soundIds(v, s);
-    const { output } = await v.run.run({ input: i64(ids, [1, ids.length]), input_lengths: i64([ids.length], [1]), scales: new ort.Tensor("float32", [0.667, 1.1, 0.8], [3]) });
+    const ids = await sounds(s);
+    const { output } = await v.run.run({ input: i64(ids, [1, ids.length]), input_lengths: i64([ids.length], [1]), scales: new ort.Tensor("float32", v.scales, [3]),
+      ...(v.speaker != null && { sid: i64([v.speaker], [1]) }) });
     const top = output.data.reduce((a, x) => Math.max(a, Math.abs(x)), 1e-6);
     parts.push(output.data.map((x) => (x / top) * 0.95), new Float32Array(RATE * 0.18));
   }
@@ -141,12 +162,12 @@ async function say(text) {
   return b.buffer;
 }
 
-const LOAD = { stt: loadStt, voice: loadVoice };
+const LOAD = { stt: loadStt, "voice-f": () => loadVoice("f"), "voice-m": () => loadVoice("m") };
 const OPS = {
   load: async ({ what }) => { for (const w of what) await (LOAD[w] ? LOAD[w]() : loadMt(w)); },
   stt: ({ audio, lang }) => transcribe(audio, lang),
   mt: ({ text, from, me }) => translate(text, from, me),
-  say: ({ text }) => say(text),
+  say: ({ text, who }) => say(text, who),
 };
 let queue = Promise.resolve();
 self.onmessage = ({ data }) => {

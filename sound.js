@@ -6,6 +6,9 @@
   const API = "https://mx-voice.paulmichaelrenzi.workers.dev";
   const SLOW = 0.7;
   const $ = (id) => document.getElementById(id);
+  // "I'm a man / woman", picked in Talk, is also whose voice speaks. Nobody picked: the woman's.
+  const picked = () => { try { return localStorage.getItem("orale:me") || ""; } catch { return ""; } };
+  const who = () => (picked() === "m" ? "m" : "f"), otherOf = (w) => (w === "m" ? "f" : "m");
 
   // "playback" is the loudspeaker, silent switch or not. Talk sets it to "auto" before it opens the microphone.
   function session(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {} }
@@ -67,12 +70,12 @@
   async function say(text, { btn = null, slow = false } = {}) {
     if (btn && btn === button) return stop(); // tap again to stop
     stop();
-    const my = turn, line = window.oraleSpell(text), tapped = navigator.userActivation?.isActive ?? !!window.event;
+    const my = turn, line = window.oraleSpell(text, picked()), tapped = navigator.userActivation?.isActive ?? !!window.event;
     $("toast").classList.add("hidden");
     if (!line) return;
     session("playback");
     mark(btn, "busy");
-    let got = made.get(line);
+    let got = made.get(who() + line);
     if (!got?.url) {
       if (!canMake(line)) return phoneVoice(text, slow, btn, "No signal, and the offline voice isn't on this phone.");
       if (tapped) hold();
@@ -137,7 +140,7 @@
     const my = turn, voices = window.speechSynthesis?.getVoices().filter((v) => /^es/i.test(v.lang)) ?? [];
     const fail = () => { if (my === turn) { stop(); report(false, why, "phone"); toast(why); } };
     if (!window.speechSynthesis) return fail();
-    const u = (say.last = new SpeechSynthesisUtterance(window.oraleSpell(text)));
+    const u = (say.last = new SpeechSynthesisUtterance(window.oraleSpell(text, picked())));
     u.voice = voices.find((v) => /mx/i.test(v.lang)) || voices.find((v) => /us|419/i.test(v.lang)) || voices[0] || null;
     u.lang = u.voice?.lang || "es-MX";
     u.rate = slow ? 0.55 : 0.85;
@@ -149,47 +152,50 @@
   }
 
   // ---------- Where the sound comes from ----------
-  const made = new Map(); // line -> {url, src}, or a promise of one
-  function keep(line, blob, src) {
+  const made = new Map(); // voice + line -> {url, src}, or a promise of one
+  function keep(key, blob, src) {
     const old = made.size > 60 && [...made].find(([, v]) => v.url && v.url !== el.src);
     if (old) { URL.revokeObjectURL(old[1].url); made.delete(old[0]); }
     const got = { url: URL.createObjectURL(blob), blob, src };
-    made.set(line, got);
+    made.set(key, got);
     return got;
   }
   const pack = () => window.oraleOffline;
   const lost = () => !navigator.onLine || !!window.oraleNoSignal?.();
-  const canMake = (line) => !!book?.has(line) || navigator.onLine || !!pack()?.canSay?.();
+  // The other voice's recordings are only for when there is no signal and this voice's are not on the phone.
+  const recorded = (w, line) => books[w]?.get(line) || (lost() && books[otherOf(w)]?.get(line)) || null;
+  const canMake = (line) => !!recorded(who(), line) || navigator.onLine || !!pack()?.canSay?.();
   function make(line) {
-    if (made.has(line)) return Promise.resolve(made.get(line));
+    const w = who(), key = w + line;
+    if (made.has(key)) return Promise.resolve(made.get(key));
     const job = (async () => {
-      const b = book?.get(line);
-      if (b) return keep(line, b, "phrasebook");
+      const b = recorded(w, line);
+      if (b) return keep((books[w]?.has(line) ? w : otherOf(w)) + line, b, "phrasebook");
       const local = !!pack()?.canSay?.();
       let why = "No signal, and the offline voice isn't on this phone.";
       if (!(local && lost())) {
         const c = new AbortController(), timer = setTimeout(() => c.abort(), local ? 5000 : 15000);
         try {
-          const r = await fetch(API + "/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: line }), signal: c.signal });
-          if (r.ok) return keep(line, await r.blob(), "server");
+          const r = await fetch(API + "/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: line, me: w }), signal: c.signal });
+          if (r.ok) return keep(key, await r.blob(), "server");
           why = "The voice server had a problem. Try again in a moment.";
         } catch {} finally { clearTimeout(timer); }
       }
       if (local) {
-        try { return keep(line, new Blob([await pack().say(line)], { type: "audio/wav" }), "offline"); }
+        try { return keep(pack().speaker() + line, new Blob([await pack().say(line)], { type: "audio/wav" }), "offline"); }
         catch (e) { console.warn("offline voice:", e.message); why = "The offline voice couldn't say that one."; }
       }
       throw new Error(why);
     })();
-    made.set(line, job);
-    job.catch(() => made.delete(line));
+    made.set(key, job);
+    const done = () => { if (made.get(key) === job) made.delete(key); }; // it failed, or the other voice stood in
+    job.then(done, done);
     return job;
   }
 
-  // ---------- The phrasebook's recordings: one file, fetched once, a few seconds after opening, and kept ----------
+  // ---------- The phrasebook's recordings: one file for each voice, fetched once when that voice is first used, a few seconds after opening, and kept ----------
   // Layout: 4 bytes = length of the index; the index, JSON {line: [start, length]}; then the MP3s end to end.
-  const BOOK = "audio/phrases-1.bin";
-  let book = null;
+  const BOOKS = { f: "audio/phrases-2-f.bin", m: "audio/phrases-2-m.bin" }, books = {};
   const shelf = (mode, fn) => new Promise((ok, no) => {
     const r = indexedDB.open("orale-audio", 1);
     r.onupgradeneeded = () => r.result.createObjectStore("files");
@@ -200,23 +206,26 @@
       t.onabort = t.onerror = () => { r.result.close(); no(t.error); };
     };
   });
-  async function openBook() {
-    let buf = await shelf("readonly", (s) => s.get(BOOK)).catch(() => null);
+  async function openBook(w, fetchIt) {
+    if (books[w]) return;
+    let buf = await shelf("readonly", (s) => s.get(BOOKS[w])).catch(() => null);
     if (!buf) {
-      const r = await fetch(BOOK);
-      if (!r.ok) return;
+      const r = fetchIt && (await fetch(BOOKS[w]));
+      if (!r?.ok) throw new Error(BOOKS[w] + " is not here");
       buf = await r.arrayBuffer();
-      await shelf("readwrite", (s) => { s.clear(); return s.put(buf, BOOK); }).catch(() => {});
+      const old = await shelf("readonly", (s) => s.getAllKeys()).catch(() => []);
+      await shelf("readwrite", (s) => { for (const k of old) if (!Object.values(BOOKS).includes(k)) s.delete(k); return s.put(buf, BOOKS[w]); }).catch(() => {});
     }
     const n = new DataView(buf).getUint32(0, true), index = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
-    book = { has: (l) => l in index, get: (l) => l in index && new Blob([new Uint8Array(buf, 4 + n + index[l][0], index[l][1])], { type: "audio/mpeg" }) };
-    window.oraleBook = Object.keys(index).length; // used by tests/
+    books[w] = { size: Object.keys(index).length, has: (l) => l in index, get: (l) => l in index && new Blob([new Uint8Array(buf, 4 + n + index[l][0], index[l][1])], { type: "audio/mpeg" }) };
   }
-  const tryBook = () => { if (!book) openBook().catch((e) => console.warn("phrase recordings:", e.message)); };
+  const tryBook = () => openBook(who(), true).catch((e) => { console.warn("phrase recordings:", e.message); return openBook(otherOf(who()), false).catch(() => {}); });
   setTimeout(tryBook, 800);
   addEventListener("online", tryBook);
+  addEventListener("orale:me", () => { stop(); tryBook(); });
 
   window.oraleSay = say;
   window.oraleHush = stop;
   window.oraleSession = session;
+  window.oraleBook = (w) => books[w]?.size || 0; // used by tests/
 })();
