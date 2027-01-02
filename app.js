@@ -254,6 +254,7 @@
     $("topics").classList.toggle("hidden", !!q);
     $("list").classList.toggle("hidden", !q);
     $("toggleAll").classList.toggle("hidden", !!q);
+    $("tipBtn").classList.toggle("hidden", !!q);
     if (!q) { renderTopics(); return; }
     const rows = PHRASES.filter((p) => fold(p.es + " " + (p.tu || "") + " " + p.en + " " + (p.note || "") + " " + topicOf(p).name + " " + topicOf(p).es).includes(q));
     $("listCount").textContent = `${rows.length} match${rows.length === 1 ? "" : "es"} in all sections`;
@@ -282,6 +283,17 @@
   const hideShow = () => $("show").classList.add("hidden");
   $("show").addEventListener("click", (e) => (e.target.closest("#showSay") ? speak($("showEs").textContent, { btn: $("showSay") }) : hideShow()));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideShow(); });
+
+  // ---------- Polite or casual: opened from Phrases, and from the casual line in Talk ----------
+  const tip = $("tip");
+  window.oraleTip = () => { tip.showModal(); tip.scrollTop = 0; };
+  $("tipBtn").addEventListener("click", window.oraleTip);
+  $("tipX").addEventListener("click", () => tip.close());
+  tip.addEventListener("click", (e) => {
+    const s = e.target.closest("[data-say]");
+    if (s) speak(s.dataset.say, { btn: s });
+    else if (e.target === tip) tip.close();
+  });
 
   // ---------- Mode switch ----------
   document.querySelectorAll(".mode").forEach((b) =>

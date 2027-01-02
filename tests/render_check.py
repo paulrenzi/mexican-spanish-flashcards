@@ -93,7 +93,23 @@ try:
             check(half == 0 and page.evaluate("PHRASES.filter(p => p.tu).length") >= 25, "every casual version comes with how to say it")
             page.screenshot(path=str(OUT / "14-casual.png"), full_page=True)
 
+            # The note on when to use which
+            page.click("#tipBtn")
+            check(page.is_visible("#tip") and "Not sure? Use usted." in page.inner_text("#tip"), "the polite-or-casual note opens from Phrases")
+            page.evaluate("Promise.all(document.getElementById('tip').getAnimations().map(a => a.finished))")
+            fit = page.evaluate("(() => { const t = document.getElementById('tip'), r = t.getBoundingClientRect(); return [t.scrollHeight - t.clientHeight, t.scrollWidth - t.clientWidth, Math.round(r.top), Math.round(r.bottom)]; })()")
+            check(fit[0] <= 0 and fit[1] <= 0 and fit[2] >= 0 and fit[3] <= 844, f"the whole note fits without scrolling {fit}")
+            for want in ("¿Cómo está?", "¿Cómo estás?"):
+                page.click(f"#tip [data-say='{want}']")
+                page.wait_for_selector(f"#tip [data-say='{want}'].playing", timeout=8000)
+            check(True, "both examples in the note can be heard")
+            page.screenshot(path=str(OUT / "16-polite-or-casual.png"))
+            page.click("#tipX")
+            check(not page.is_visible("#tip"), "the note closes")
+            page.fill("#search", "agua"); check(not page.is_visible("#tipBtn"), "the note's strip makes way for search results"); page.fill("#search", "")
+
             situation(page, "gas")
+            check(page.is_visible("#tipBtn"), "the strip is there in every situation")
             check(page.locator(".topic").count() == 7, "gas station has 7 topics")
             check(page.inner_text("#heroName") == "Gas station", "header names the gas station")
             page.click(".topic[data-topic=fill] summary")
@@ -289,9 +305,11 @@ try:
             tp.fill("#talkText", "How are you?"); tp.click("[data-type-from=en]")
             tp.wait_for_selector(".t-tu")
             turn = tp.locator(".turn").last
-            check(turn.locator(".t-out").inner_text() == "¿Cómo está?" and turn.locator(".t-tu").inner_text().strip() == "Casual: ¿Cómo estás?", "Talk gives the polite version big and the casual one under it")
-            turn.locator(".t-tu button").click()
-            tp.wait_for_selector(".t-tu button.playing", timeout=5000); check(True, "and the casual one has its own speaker")
+            check(turn.locator(".t-out").inner_text() == "¿Cómo está?" and turn.locator(".t-tu span").inner_text().strip() == "Casual: ¿Cómo estás?", "Talk gives the polite version big and the casual one under it")
+            turn.locator(".t-when").click()
+            check(tp.is_visible("#tip"), "When? opens the polite-or-casual note in Talk"); tp.click("#tipX")
+            turn.locator(".t-tu [data-say]").click()
+            tp.wait_for_selector(".t-tu [data-say].playing", timeout=5000); check(True, "and the casual one has its own speaker")
             tp.screenshot(path=str(OUT / "15-talk-casual.png"))
             tp.set_viewport_size({"width": 360, "height": 740})
             hdr = tp.evaluate("(() => { const r = document.querySelector('.modes').getBoundingClientRect(); return [innerWidth, Math.round(r.right), document.documentElement.scrollWidth]; })()")

@@ -169,7 +169,7 @@
     li.innerHTML = `
       <p class="t-heard" lang="${from}">${esc(text)}</p>
       <p class="t-out${out.length > 90 ? " long" : ""}" lang="${from === "en" ? "es" : "en"}">${esc(out)}</p>
-      ${tu ? `<div class="t-tu"><span>Casual: <b lang="es">${esc(tu)}</b></span><button data-say aria-label="Hear the casual version">${SPK}</button></div>` : ""}
+      ${tu ? `<div class="t-tu"><span>Casual: <b lang="es">${esc(tu)}</b></span><button class="t-when" aria-haspopup="dialog">When?</button><button data-say aria-label="Hear the casual version">${SPK}</button></div>` : ""}
       <div class="t-foot"><span class="t-src">${{ phrasebook: "From the phrasebook", claude: "Translated by Claude", offline: "Offline, may be rough" }[source]}</span>
         <span class="t-acts">
           <button class="t-slow" aria-label="Hear the Spanish slowly">Slow</button>
@@ -177,7 +177,8 @@
           <button class="t-big" aria-label="Show the Spanish big">${BIG}</button>
         </span></div>`;
     li.querySelector(".t-say").addEventListener("click", (e) => window.oraleSay(es, { btn: e.currentTarget }));
-    li.querySelector(".t-tu button")?.addEventListener("click", (e) => window.oraleSay(tu, { btn: e.currentTarget }));
+    li.querySelector(".t-tu [data-say]")?.addEventListener("click", (e) => window.oraleSay(tu, { btn: e.currentTarget }));
+    li.querySelector(".t-when")?.addEventListener("click", window.oraleTip);
     li.querySelector(".t-slow").addEventListener("click", (e) => window.oraleSay(es, { btn: e.currentTarget, slow: true }));
     li.querySelector(".t-big").addEventListener("click", () => window.oraleShow(es, en, from === "en" ? "you" : "they"));
     toEnd();

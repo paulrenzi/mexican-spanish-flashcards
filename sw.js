@@ -1,6 +1,6 @@
 // Network first so updates show up immediately; the saved copy when there is no signal, or too little of it.
 // The offline translator is not in here: offline.js keeps it in IndexedDB, so an update leaves it alone.
-const CACHE = "orale-v16", PATIENCE = 2500;
+const CACHE = "orale-v17", PATIENCE = 2500;
 let slowUntil = 0; // one file that never came is enough: do not wait again for each of the others
 const FILES = ["./", "index.html", "style.css", "spell.js", "sound.js", "app.js", "talk.js", "offline.js", "offline/pack.js", "offline/store.js", "phrases.js", "fonts/gabarito.woff2", "icon.svg", "manifest.webmanifest"];
 

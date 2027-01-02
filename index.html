@@ -72,6 +72,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
       <input type="search" id="search" placeholder="Search every phrase" autocomplete="off" aria-label="Search every phrase, English or Spanish">
     </label>
+    <button class="tip" id="tipBtn" aria-haspopup="dialog">
+      <span><b>Polite or casual?</b><span class="tip-sub">Two words for “you”. Start with <i lang="es">usted</i>.</span></span>
+      <span class="chev" aria-hidden="true"></span>
+    </button>
     <div class="list-tools"><span id="listCount"></span><button class="link" id="toggleAll">Open all</button></div>
     <div id="topics"></div>
     <ul class="list hidden" id="list"></ul>
@@ -124,6 +128,30 @@
       <p class="pack-note" id="packNote"></p>
       <button class="pack-go" id="packGo"></button>
       <button class="pack-rm hidden" id="packRemove">Remove it from this phone</button>
+    </div>
+  </dialog>
+
+  <dialog class="pack" id="tip" aria-labelledby="tipTitle">
+    <div class="pack-in">
+      <div class="pack-top"><h2 id="tipTitle" tabindex="-1" autofocus>Polite or casual?</h2><button class="cats-x" id="tipX" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <p>Spanish has two words for “you”. <b lang="es">Usted</b> is polite and <b lang="es">tú</b> is casual, and the verb changes to match.</p>
+      <div class="tip-eg">
+        <div><span class="l-how">Polite</span><b lang="es">¿Cómo está?</b></div><button data-say="¿Cómo está?" aria-label="Hear the polite version"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg></button>
+        <div><span class="l-how">Casual</span><b lang="es">¿Cómo estás?</b></div><button data-say="¿Cómo estás?" aria-label="Hear the casual version"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg></button>
+      </div>
+      <h3>Say <span lang="es">usted</span> to</h3>
+      <ul>
+        <li>Hotel and restaurant staff, drivers and clerks</li>
+        <li>Anyone older than you</li>
+        <li>Police, doctors and officials</li>
+      </ul>
+      <h3>Say <span lang="es">tú</span> to</h3>
+      <ul>
+        <li>Friends and children</li>
+        <li>People who say <span lang="es">tú</span> to you first. Listen for an s on the verb: <i lang="es">¿Quieres agua?</i></li>
+      </ul>
+      <p><b>Not sure? Use <span lang="es">usted</span>.</b> With a young waiter it only sounds a little formal. <span lang="es">Tú</span> with an older person can sound like you're talking down to them.</p>
+      <p class="pack-note">Phrases here are polite unless they're marked Casual. Talk leans polite too.</p>
     </div>
   </dialog>
 
