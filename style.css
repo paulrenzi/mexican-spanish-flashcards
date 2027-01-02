@@ -220,6 +220,10 @@ body[data-mode="talk"] .wall { display: none; }
 .item .l-pr { color: var(--muted); font-size: .92rem; margin-top: 3px; }
 .item .l-en { font-size: 1.05rem; margin-top: 5px; }
 .item .l-note { font-size: .95rem; color: var(--muted); margin-top: 8px; }
+.item:has(.casual) { flex-wrap: wrap; }
+.item .l-how { font-size: .88rem; font-weight: 700; color: var(--wall-ink); margin-bottom: 2px; }
+.casual { flex: 0 0 100%; display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; }
+.casual + .l-note { flex: 0 0 100%; margin-top: 4px; padding-right: 10px; }
 .item .l-where { font-size: .9rem; color: var(--muted); margin-bottom: 3px; }
 .item.learned .l-es::after { content: " ✓"; color: var(--wall-ink); }
 .item .btns { display: flex; }
@@ -257,6 +261,8 @@ body[data-mode="talk"] .wall { display: none; }
 .hint { position: absolute; left: 24px; bottom: 20px; font-size: .95rem; }
 .es { font-size: clamp(1.9rem, 9vw, 2.5rem); font-weight: 800; color: var(--wall-ink); margin: 0; line-height: 1.1; letter-spacing: -.02em; text-wrap: balance; }
 .pr { font-size: 1.05rem; color: var(--muted); margin: 10px 0 0; }
+.tu { font-size: 1.15rem; font-weight: 700; margin: 12px 0 0; }
+.tu:empty { display: none; }
 .en { font-size: 1.25rem; margin: 18px 0 0; }
 .note { font-size: 1rem; color: var(--muted); margin: 14px 0 0; }
 .note:empty { display: none; }
@@ -360,6 +366,10 @@ body[data-mode="talk"] .wall { display: none; }
 .t-out.long { font-size: 1.3rem; line-height: 1.25; font-weight: 700; letter-spacing: -.01em; }
 .t-wait { color: var(--muted); font-size: 1.1rem; padding-bottom: 10px; }
 .t-err { color: var(--hear); font-size: 1.05rem; padding: 4px 0 10px; }
+.t-tu { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px -10px 0 0; font-size: 1.1rem; }
+.t-tu b { color: var(--c); }
+.t-tu button { --on: var(--c); flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 10px; color: var(--c); }
+.t-tu svg { width: 24px; height: 24px; }
 .t-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; min-height: 44px; }
 .t-src { font-size: .88rem; color: var(--muted); }
 .t-acts { display: flex; margin-right: -10px; }

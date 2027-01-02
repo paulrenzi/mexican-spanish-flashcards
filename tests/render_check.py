@@ -77,6 +77,22 @@ try:
             check(n >= 1, f"search 'cuenta' finds restaurant rows from the garden tab (got {n})")
             page.fill("#search", "")
 
+            # Polite and casual side by side
+            page.fill("#search", "y tu")
+            hit = page.locator("#list .item", has=page.locator(".l-es", has_text="¿Y usted?")).filter(has=page.locator(".casual .l-es", has_text="¿Y tú?"))
+            check(hit.count() >= 2, f"searching 'y tu' finds ¿Y usted? with ¿Y tú? beside it (got {hit.count()})")
+            page.fill("#search", "")
+            situation(page, "daily")
+            page.click(".topic[data-topic=greet] summary")
+            pair = page.locator(".topic[data-topic=greet] .item", has=page.locator(".casual")).first
+            check(pair.locator(".l-how").all_inner_texts() == ["Polite", "Casual"] and pair.locator(".l-es").all_inner_texts() == ["¿Cómo está?", "¿Cómo estás?"], "a greeting shows its polite and casual versions, labelled")
+            pair.locator(".casual [data-show]").click()
+            check(page.inner_text("#showEs") == "¿Cómo estás?" and page.inner_text("#showEn") == "How are you?", "the casual version has its own big view")
+            page.click("#show .show-hint")
+            half = page.evaluate("PHRASES.filter(p => !p.tu !== !p.tuPr).length")
+            check(half == 0 and page.evaluate("PHRASES.filter(p => p.tu).length") >= 25, "every casual version comes with how to say it")
+            page.screenshot(path=str(OUT / "14-casual.png"), full_page=True)
+
             situation(page, "gas")
             check(page.locator(".topic").count() == 7, "gas station has 7 topics")
             check(page.inner_text("#heroName") == "Gas station", "header names the gas station")
@@ -174,12 +190,14 @@ try:
             WRONG = [("Un café sin leche, por favor", "es"), ("Un café sin leche", "es"), ("No coma nada en doce horas.", "es"), ("No coma nada en tres horas.", "es"),
                      ("Pase a la ventanilla seis.", "es"), ("Una mesa para tres, por favor", "es"), ("Una mesa para tres", "es"), ("Está lejos.", "es"),
                      ("She can breathe.", "en"), ("It is spicy", "en"), ("Can you give me a discount please", "en"),
-                     ("tengo un piquete que se ve infectada", "es"), ("I'm lost", "en"), ("I'm diabetic.", "en"), ("perdida", "es")]
+                     ("tengo un piquete que se ve infectada", "es"), ("I'm lost", "en"), ("I'm diabetic.", "en"), ("perdida", "es"),
+                     ("¿Cómo se llama?", "es"), ("¿De dónde es?", "es"), ("Y tú", "es")]  # the first two can be about a third person
             got = tp.evaluate("w => w.map(([t, l]) => matchPhrase(t, l)?.other ?? null)", WRONG)
             for (t, l), g in zip(WRONG, got):
                 check(g is None, f"{t!r} is left to Claude (phrasebook said {g!r})")
             RIGHT = [("Is there an ATM around here?", "en", "¿Hay un cajero por aquí?"), ("¿Hay un cajero por aquí?", "es", "Is there an ATM around here?"),
-                     ("tengo un piquete que se ve infectado", "es", "I have a bite that looks infected."), ("¿Está lejos?", "es", "Is it far?")]
+                     ("tengo un piquete que se ve infectado", "es", "I have a bite that looks infected."), ("¿Está lejos?", "es", "Is it far?"),
+                     ("And you?", "en", "¿Y usted?"), ("¿Y tú?", "es", "And you?"), ("¿Cómo estás?", "es", "How are you?"), ("How are you?", "en", "¿Cómo está?")]
             for t, l, want in RIGHT:
                 g = tp.evaluate("([t, l]) => matchPhrase(t, l)?.other ?? null", [t, l])
                 check(g == want, f"{t!r} comes from the phrasebook ({g!r})")
@@ -188,8 +206,8 @@ try:
             # Drop, or swap, any one word of any sentence, and flip every question to a statement: nothing may still match,
             # unless the changed line is itself, word for word, another phrase in the book.
             bad = tp.evaluate("""() => { const out = []; let n = 0; const key = s => (/[¿?]/.test(s) ? '?' : '') + s.toLowerCase().replace(/[^\\p{L}\\p{N} ]/gu, '').trim();
-              for (const l of ['es', 'en']) { const book = new Set(PHRASES.map(p => key(p[l])));
-                for (const p of PHRASES) { if (p.kind === 'word' || / \\/ |…|\\(/.test(p.es + p.en)) continue;
+              for (const l of ['es', 'en']) { const all = l === 'en' ? PHRASES : PHRASES.flatMap(p => p.tu ? [p, { ...p, es: p.tu }] : [p]), book = new Set(all.map(p => key(p[l])));
+                for (const p of all) { if (p.kind === 'word' || / \\/ |…|\\(/.test(p.es + p.en)) continue;
                   const w = p[l].split(' '), tries = [];
                   w.forEach((x, i) => { tries.push([...w.slice(0, i), ...w.slice(i + 1)].join(' ')); tries.push([...w.slice(0, i), 'zorro', ...w.slice(i + 1)].join(' ')); });
                   if (/[?]/.test(p[l])) tries.push(p[l].replace(/[¿?]/g, '') + '.');
@@ -268,6 +286,13 @@ try:
             tp.wait_for_function("document.querySelectorAll('.turn').length === 3")
             check(tp.locator(".turn").last.locator(".t-out").inner_text() == "Is there an ATM around here?", "typed Spanish works through the phrasebook")
             check(not tp.evaluate("document.documentElement.scrollWidth > innerWidth"), "talk view has no horizontal overflow")
+            tp.fill("#talkText", "How are you?"); tp.click("[data-type-from=en]")
+            tp.wait_for_selector(".t-tu")
+            turn = tp.locator(".turn").last
+            check(turn.locator(".t-out").inner_text() == "¿Cómo está?" and turn.locator(".t-tu").inner_text().strip() == "Casual: ¿Cómo estás?", "Talk gives the polite version big and the casual one under it")
+            turn.locator(".t-tu button").click()
+            tp.wait_for_selector(".t-tu button.playing", timeout=5000); check(True, "and the casual one has its own speaker")
+            tp.screenshot(path=str(OUT / "15-talk-casual.png"))
             tp.set_viewport_size({"width": 360, "height": 740})
             hdr = tp.evaluate("(() => { const r = document.querySelector('.modes').getBoundingClientRect(); return [innerWidth, Math.round(r.right), document.documentElement.scrollWidth]; })()")
             check(hdr[0] == 360 and hdr[1] <= 360 and hdr[2] <= 360, f"three tabs fit at 360px without the page zooming out (innerWidth, tabs right, scrollWidth = {hdr})")

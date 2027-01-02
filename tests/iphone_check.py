@@ -99,7 +99,8 @@ try:
         try: p.wait_for_function("window.oraleBook('f') > 900", timeout=30000); got = p.evaluate("oraleBook('f')")
         except Exception: got = 0
         check(got > 900, f"the phrasebook's recordings arrive by themselves ({got})")
-        p.route("**/*", lambda r: r.abort()); p.click("[data-say]:not(.word)"); is_(p, "[data-say]:not(.word)", "playing"); check(not p.net["asked"], "then phrases play with no signal and no server"); c.close()
+        p.route("**/*", lambda r: r.abort()); p.click("[data-say]:not(.word)"); is_(p, "[data-say]:not(.word)", "playing"); check(not p.net["asked"], "then phrases play with no signal and no server")
+        n = p.evaluate("__played.length"); p.fill("#search", "y tu"); p.click(".casual [data-say]"); is_(p, ".casual [data-say]", "playing"); check(p.evaluate("__played.length") > n and not p.net["asked"], "and so do their casual versions"); c.close()
 
         # Man or woman, picked in Talk, is also whose voice speaks: on both screens, in the recordings and from the server.
         c, p = page(book=True); loads = []; p.on("request", lambda r: loads.append(r.url) if "/audio/" in r.url else None)

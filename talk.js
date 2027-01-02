@@ -29,7 +29,8 @@
     const es = plain(p.es), en = plain(p.en);
     if (p.kind !== "word") {
       if (/ \/ /.test(es + en)) return; // "para aquí / para llevar" is two phrases in one
-      add("es", norm(es), p, en);
+      if (!p.loose) add("es", norm(es), p, en);
+      if (p.tu) add("es", norm(plain(p.tu)), p, en);
       if (!GENDERED.test(es)) add("en", norm(en), p, es);
       return;
     }
@@ -163,11 +164,12 @@
   }
   const SPK = '<svg class="spk" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>';
   const BIG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/></svg>';
-  function setResult(li, from, text, out, source) {
+  function setResult(li, from, text, out, source, tu) {
     const [es, en] = from === "en" ? [out, text] : [text, out];
     li.innerHTML = `
       <p class="t-heard" lang="${from}">${esc(text)}</p>
       <p class="t-out${out.length > 90 ? " long" : ""}" lang="${from === "en" ? "es" : "en"}">${esc(out)}</p>
+      ${tu ? `<div class="t-tu"><span>Casual: <b lang="es">${esc(tu)}</b></span><button data-say aria-label="Hear the casual version">${SPK}</button></div>` : ""}
       <div class="t-foot"><span class="t-src">${{ phrasebook: "From the phrasebook", claude: "Translated by Claude", offline: "Offline, may be rough" }[source]}</span>
         <span class="t-acts">
           <button class="t-slow" aria-label="Hear the Spanish slowly">Slow</button>
@@ -175,6 +177,7 @@
           <button class="t-big" aria-label="Show the Spanish big">${BIG}</button>
         </span></div>`;
     li.querySelector(".t-say").addEventListener("click", (e) => window.oraleSay(es, { btn: e.currentTarget }));
+    li.querySelector(".t-tu button")?.addEventListener("click", (e) => window.oraleSay(tu, { btn: e.currentTarget }));
     li.querySelector(".t-slow").addEventListener("click", (e) => window.oraleSay(es, { btn: e.currentTarget, slow: true }));
     li.querySelector(".t-big").addEventListener("click", () => window.oraleShow(es, en, from === "en" ? "you" : "they"));
     toEnd();
@@ -200,7 +203,7 @@
 
   async function handleText(text, from, li) {
     const m = matchPhrase(text, from), ctx = context();
-    const book = () => setResult(li, from, text, m.other, "phrasebook");
+    const book = () => setResult(li, from, text, m.other, "phrasebook", from === "en" && m.p.tu);
     // Mid-conversation a lone word leans on what was just said ("light": la luz, or ligero?), so Claude gets it.
     if (m && !(m.p.kind === "word" && ctx.length)) return book();
     setWait(li, "Translating…", text);

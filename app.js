@@ -96,6 +96,7 @@
     front.textContent = state.dir === "en" ? p.en : p.es;
     $("backEs").textContent = p.es;
     $("backPr").textContent = p.pr;
+    $("backTu").textContent = p.tu ? `Casual: ${p.tu}` : "";
     $("backEn").textContent = p.en;
     $("backNote").textContent = p.note || "";
   }
@@ -185,19 +186,29 @@
   const ICON_SHOW = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/></svg>';
   const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const topicOf = (p) => catById[p.cat].topics.find((t) => t.id === p.topic);
+  // A phrase with a casual version shows both, each with its own buttons
+  const btns = (p, tu = "") => `
+          <div class="btns">
+            <button data-say="${PHRASES.indexOf(p)}"${tu} aria-label="Hear it">${ICON_SAY}</button>
+            <button data-show="${PHRASES.indexOf(p)}"${tu} aria-label="Show it big">${ICON_SHOW}</button>
+          </div>`;
   const row = (p, where) => `
         <li class="item${p.kind === "hear" ? " hear" : ""}">
           <div class="txt">
             ${where ? `<div class="l-where">${esc(catById[p.cat].name)}, ${esc(topicOf(p).name.toLowerCase())}</div>` : ""}
+            ${p.tu ? '<div class="l-how">Polite</div>' : ""}
             <div class="l-es">${esc(p.es)}</div>
             <div class="l-pr">${esc(p.pr)}</div>
             <div class="l-en">${esc(p.en)}</div>
-            ${p.note ? `<div class="l-note">${esc(p.note)}</div>` : ""}
-          </div>
-          <div class="btns">
-            <button data-say="${PHRASES.indexOf(p)}" aria-label="Hear it">${ICON_SAY}</button>
-            <button data-show="${PHRASES.indexOf(p)}" aria-label="Show it big">${ICON_SHOW}</button>
-          </div>
+            ${p.note && !p.tu ? `<div class="l-note">${esc(p.note)}</div>` : ""}
+          </div>${btns(p)}
+          ${p.tu ? `<div class="casual">
+          <div class="txt">
+            <div class="l-how">Casual</div>
+            <div class="l-es">${esc(p.tu)}</div>
+            <div class="l-pr">${esc(p.tuPr)}</div>
+          </div>${btns(p, " data-tu")}
+          </div>${p.note ? `<div class="l-note">${esc(p.note)}</div>` : ""}` : ""}
         </li>`;
   const word = (p) => `
         <button class="word" data-say="${PHRASES.indexOf(p)}" title="${esc(p.pr)}${p.note ? " · " + esc(p.note) : ""}">
@@ -244,19 +255,20 @@
     $("list").classList.toggle("hidden", !q);
     $("toggleAll").classList.toggle("hidden", !!q);
     if (!q) { renderTopics(); return; }
-    const rows = PHRASES.filter((p) => fold(p.es + " " + p.en + " " + (p.note || "") + " " + topicOf(p).name + " " + topicOf(p).es).includes(q));
+    const rows = PHRASES.filter((p) => fold(p.es + " " + (p.tu || "") + " " + p.en + " " + (p.note || "") + " " + topicOf(p).name + " " + topicOf(p).es).includes(q));
     $("listCount").textContent = `${rows.length} match${rows.length === 1 ? "" : "es"} in all sections`;
     $("list").innerHTML = rows.length ? rows.map((p) => row(p, true)).join("") : `<li class="empty">No phrases match “${esc(raw)}”.</li>`;
   }
   $("search").addEventListener("input", renderList);
   $("listView").addEventListener("click", (e) => {
     const s = e.target.closest("[data-say]");
-    if (s) speak(PHRASES[+s.dataset.say].es, { btn: s });
+    const said = (b, p) => ("tu" in b.dataset ? p.tu : p.es);
+    if (s) speak(said(s, PHRASES[+s.dataset.say]), { btn: s });
     const b = e.target.closest("[data-show]");
     if (b) {
       const p = PHRASES[+b.dataset.show];
-      show(p.es, p.en);
-      speak(p.es, { btn: $("showSay") });
+      show(said(b, p), p.en);
+      speak(said(b, p), { btn: $("showSay") });
     }
   });
   // who = "you" or "they" from Talk; without it the overlay takes the situation's colour

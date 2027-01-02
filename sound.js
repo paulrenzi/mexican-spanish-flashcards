@@ -195,7 +195,7 @@
 
   // ---------- The phrasebook's recordings: one file for each voice, fetched once when that voice is first used, a few seconds after opening, and kept ----------
   // Layout: 4 bytes = length of the index; the index, JSON {line: [start, length]}; then the MP3s end to end.
-  const BOOKS = { f: "audio/phrases-2-f.bin", m: "audio/phrases-2-m.bin" }, books = {};
+  const BOOKS = { f: "audio/phrases-3-f.bin", m: "audio/phrases-3-m.bin" }, books = {};
   const shelf = (mode, fn) => new Promise((ok, no) => {
     const r = indexedDB.open("orale-audio", 1);
     r.onupgradeneeded = () => r.result.createObjectStore("files");

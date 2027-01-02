@@ -16,7 +16,7 @@ A mobile phrasebook for the Mexican Spanish you actually use: everyday phrases, 
   - Backend: `voice/` (see `docs/HANDOFF-VOICE-DICTATION-BUILT-20260929.md`).
 - Progress and open topics are saved on your device. Works offline after the first visit.
 
-Plain HTML/CSS/JS, no build step. Phrases live in `phrases.js`. A new or changed phrase is spoken by the server until its recording is made (`voice/origin/record_phrases.py`).
+Plain HTML/CSS/JS, no build step. Phrases live in `phrases.js`; `tu` and `tuPr` hold a polite phrase's casual version, shown under it and offered in Talk. A new or changed phrase is spoken by the server until its recording is made (`voice/origin/record_phrases.py`).
 
 Sound: `sound.js` (the player and every speaker button's states), `spell.js` (numbers, prices and times as words). Why it does not use the phone's built-in voice: `docs/OFFLINE-20261231.md`.
 
